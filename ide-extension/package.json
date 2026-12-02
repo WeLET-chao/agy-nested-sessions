@@ -1,0 +1,79 @@
+{
+  "name": "agy-nested-sessions",
+  "displayName": "Antigravity Nested Sessions",
+  "description": "Manage nested Antigravity sessions, proposals, permissions, and cross-session links.",
+  "version": "0.1.0",
+  "publisher": "welet-chao",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:agyNestedSessions.panel"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agyNestedSessions",
+          "title": "Nested Sessions",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "agyNestedSessions": [
+        {
+          "type": "webview",
+          "id": "agyNestedSessions.panel",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "agyNestedSessions.refresh",
+        "title": "Nested Sessions: 刷新会话"
+      },
+      {
+        "command": "agyNestedSessions.startHost",
+        "title": "Nested Sessions: 启动 SessionHost"
+      },
+      {
+        "command": "agyNestedSessions.createRoot",
+        "title": "Nested Sessions: 新建根会话"
+      }
+    ],
+    "configuration": {
+      "title": "Antigravity Nested Sessions",
+      "properties": {
+        "agyNestedSessions.stateDir": {
+          "type": "string",
+          "default": "~/.agy-sessions",
+          "description": "Directory storing SessionHost registry.db and host.json."
+        },
+        "agyNestedSessions.pollIntervalMs": {
+          "type": "number",
+          "default": 2000,
+          "description": "Sidebar snapshot polling interval in milliseconds."
+        },
+        "agyNestedSessions.pythonPath": {
+          "type": "string",
+          "default": "python3",
+          "description": "Python executable used to start SessionHost."
+        },
+        "agyNestedSessions.repoPath": {
+          "type": "string",
+          "default": "~/agy-nested-sessions",
+          "description": "Path to the agy-nested-sessions repository."
+        }
+      }
+    }
+  }
+}

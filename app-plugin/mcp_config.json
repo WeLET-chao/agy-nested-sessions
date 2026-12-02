@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "nested_sessions": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/server/app_mcp_server.py",
+        "--state-dir",
+        "~/.agy-sessions"
+      ]
+    }
+  }
+}

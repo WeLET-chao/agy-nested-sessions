@@ -1,0 +1,12 @@
+{
+  "name": "agy-nested-sessions",
+  "displayName": "Nested Sessions",
+  "version": "0.1.0",
+  "description": "Launch and manage isolated git-worktree child sessions, approve proposals and tool permissions, and relay child results in Antigravity.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Nested Sessions 面板查看当前关联会话与待确认项",
+    "以 own_initiative 在独立 worktree 中新建一个调研子会话并汇报进展",
+    "列出当前所有子会话状态并核对最近一次收尾摘要"
+  ]
+}
