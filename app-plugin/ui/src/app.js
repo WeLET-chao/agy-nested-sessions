@@ -609,23 +609,20 @@ function renderPending() {
       const match = checkRelayTargetMatch(grp.parentSession, state.activeConversationId);
 
       card.append(head, body);
-      if (match !== "match") {
+      if (match === "mismatch") {
         const warn = document.createElement("div");
         warn.className = "relay-warn";
-        warn.textContent =
-          match === "mismatch"
-            ? `当前窗口不是「${grp.parentTitle}」，请先切回目标对话`
-            : `请确认当前窗口是「${grp.parentTitle}」后再回传`;
+        warn.textContent = `当前窗口不是「${grp.parentTitle}」，请先切回目标对话`;
         card.appendChild(warn);
       }
 
       const actions = document.createElement("div");
       actions.className = "card-actions";
-      if (match === "match" && state.caps.canMessage) {
+      if (match !== "mismatch" && state.caps.canMessage) {
         const relayBtn = document.createElement("button");
         relayBtn.type = "button";
         relayBtn.className = "primary";
-        relayBtn.textContent = `回传到 ${grp.parentTitle}`;
+        relayBtn.textContent = `回传 → ${grp.parentTitle}`;
         relayBtn.addEventListener("click", () =>
           enqueueAction(async () => {
             await app.sendMessage({ role: "user", content: [{ type: "text", text: relayText }] });
@@ -633,6 +630,15 @@ function renderPending() {
           })
         );
         actions.appendChild(relayBtn);
+
+        if (match === "unknown") {
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "ghost";
+          copyBtn.textContent = "复制汇报";
+          copyBtn.addEventListener("click", () => void copyText(relayText));
+          actions.appendChild(copyBtn);
+        }
       } else {
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
