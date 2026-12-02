@@ -65,9 +65,10 @@ python3 app-plugin/install_plugin.py
 
 ```bash
 # 在仓库根目录执行
-# 启动 / 停止 Host 守护进程（也可直接在插件 UI 点击「未启动 · 点击启动」）
+# 启动 / 停止 / 重启 Host 守护进程（也可点击插件顶栏状态按钮启动或安全重启）
 python3 -m agy_sessions.cli host
 python3 -m agy_sessions.cli stop
+python3 -m agy_sessions.cli restart           # 有运行中子会话时默认拦截，加 --force 强制重启
 
 # 根会话与子会话管理
 python3 -m agy_sessions.cli create-root --title "Main Task" --cwd /path/to/repo --prompt "..."

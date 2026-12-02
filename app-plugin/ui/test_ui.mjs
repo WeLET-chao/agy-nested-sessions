@@ -6,6 +6,7 @@ import {
   DEFAULT_FALLBACK_MODELS,
   buildSessionTree,
   checkRelayTargetMatch,
+  countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
   filterNativeConversations,
@@ -150,6 +151,18 @@ assert(html.includes(".tool-steps"), "Missing collapsible tool-steps CSS");
 assert(html.includes(".md-code"), "Missing markdown code block CSS");
 assert(html.includes(".file-link"), "Missing file:// clickable link CSS");
 assert(html.includes("待回传 →"), "Missing target-aware relay header");
+assert(html.includes("app_restart_host"), "Missing app_restart_host call");
+assert(html.includes("restart-bar"), "Missing restart confirm bar");
+
+assert.strictEqual(
+  countActiveHostSessions([
+    { id: "s1", state: "running", acp_session_id: "acp-1" },
+    { id: "s2", state: "starting", acp_session_id: "" },
+    { id: "s3", state: "running", acp_session_id: "external:conv-1" },
+    { id: "s4", state: "idle", acp_session_id: "acp-2" },
+  ]),
+  2
+);
 
 assert.strictEqual(isExternalRoot({ acp_session_id: "external" }), true);
 assert.strictEqual(isExternalRoot({ acp_session_id: "external:abc-123" }), true);

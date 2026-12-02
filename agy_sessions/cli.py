@@ -349,6 +349,75 @@ def cmd_stop(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_restart(args: argparse.Namespace) -> int:
+    info_path = _host_info_path(args.state_dir)
+    old_pid: int | None = None
+    if os.path.exists(info_path):
+        try:
+            with open(info_path, "r", encoding="utf-8") as f:
+                old_info = json.load(f)
+            old_pid = int(old_info["pid"]) if old_info.get("pid") else None
+        except Exception:
+            old_info = {}
+        try:
+            snap = _post_host(args.state_dir, "/user/snapshot", {})
+        except Exception:
+            snap = None
+        if isinstance(snap, dict):
+            active = [
+                s
+                for s in (snap.get("sessions") or [])
+                if s.get("state") in ("running", "starting")
+                and not str(s.get("acp_session_id") or "").startswith("external")
+            ]
+            if active and not args.force:
+                print(
+                    f"Refusing to restart SessionHost: {len(active)} active session(s) running. "
+                    "Pass --force to interrupt and restart.",
+                    file=sys.stderr,
+                )
+                return 2
+        if old_pid:
+            try:
+                os.kill(old_pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(old_pid, 0)
+                except ProcessLookupError:
+                    break
+                except PermissionError:
+                    break
+                time.sleep(0.1)
+            if os.path.exists(info_path):
+                try:
+                    with open(info_path, "r", encoding="utf-8") as f:
+                        cur = json.load(f)
+                    if cur.get("pid") == old_pid:
+                        os.remove(info_path)
+                except Exception:
+                    pass
+
+    _ensure_host_for_cli(args.state_dir)
+    with open(info_path, "r", encoding="utf-8") as f:
+        new_info = json.load(f)
+    print(
+        json.dumps(
+            {
+                "restarted": True,
+                "old_pid": old_pid,
+                "pid": new_info.get("pid"),
+                "port": new_info.get("port"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agy-sessions", description="Nested Antigravity sessions host & CLI")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
@@ -445,6 +514,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     pstop = sub.add_parser("stop", help="Stop running SessionHost daemon")
     pstop.set_defaults(func=cmd_stop)
+
+    prestart = sub.add_parser(
+        "restart",
+        help="Restart the SessionHost daemon (blocks if sessions are active unless --force)",
+    )
+    prestart.add_argument(
+        "--force",
+        action="store_true",
+        help="Interrupt active ACP sessions and force restart",
+    )
+    prestart.set_defaults(func=cmd_restart)
 
     return p
 

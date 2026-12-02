@@ -8,6 +8,7 @@ import {
   DEFAULT_FALLBACK_MODELS,
   buildSessionTree,
   checkRelayTargetMatch,
+  countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
   filterNativeConversations,
@@ -58,6 +59,9 @@ const state = {
   acpLoading: false,
   dirPickerOpen: false,
   dirListing: { path: "", parent: null, is_git: false, entries: [] },
+  restartConfirmOpen: false,
+  restartBusy: false,
+  restartBlockedCount: 0,
   worktreeStatusText: null,
   activeConversationId: "",
   confirmRelayParentId: null,
@@ -1003,13 +1007,15 @@ function render() {
 
   dot.className = state.online ? "dot online" : "dot";
   if (state.online) {
-    startBtn.disabled = true;
-    label.textContent = "服务就绪";
-    startBtn.title = state.host ? `后台服务运行中 (127.0.0.1:${state.host.port})` : "后台服务运行中";
+    startBtn.disabled = state.restartBusy;
+    label.textContent = state.restartBusy ? "重启中…" : "服务就绪";
+    startBtn.title = "点击重启后台服务（SessionHost）";
   } else {
-    startBtn.disabled = actionQueue.isBusy();
-    label.textContent = "未启动 · 点击启动";
-    startBtn.title = "点击启动后台会话服务";
+    startBtn.disabled = state.restartBusy || actionQueue.isBusy();
+    label.textContent = state.restartBusy ? "启动中…" : "未启动 · 点击启动";
+    startBtn.title = "点击启动后台服务（SessionHost）";
+    state.restartConfirmOpen = false;
+    state.restartBlockedCount = 0;
   }
   existingBtn.disabled = actionQueue.isBusy();
   createBtn.disabled = actionQueue.isBusy();
@@ -1023,6 +1029,28 @@ function render() {
     document.getElementById("error-text").textContent = state.error;
   } else {
     errBox.hidden = true;
+  }
+
+  const restartBar = document.getElementById("restart-bar");
+  const restartText = document.getElementById("restart-text");
+  const restartConfirmBtn = document.getElementById("restart-confirm-btn");
+  const restartCancelBtn = document.getElementById("restart-cancel-btn");
+  const activeCount = Math.max(countActiveHostSessions(state.sessions), state.restartBlockedCount);
+  restartBar.hidden = !state.restartConfirmOpen || !state.online;
+  if (!restartBar.hidden) {
+    if (activeCount > 0) {
+      restartBar.className = "restart-banner warn";
+      restartText.textContent = `当前有 ${activeCount} 个子会话运行中，重启服务会中断当前轮次`;
+      restartConfirmBtn.textContent = state.restartBusy ? "重启中…" : "强制重启";
+      restartConfirmBtn.className = "danger";
+    } else {
+      restartBar.className = "restart-banner";
+      restartText.textContent = "重启后台服务（SessionHost）？已有会话记录不会丢失。";
+      restartConfirmBtn.textContent = state.restartBusy ? "重启中…" : "确认重启";
+      restartConfirmBtn.className = "primary";
+    }
+    restartConfirmBtn.disabled = state.restartBusy;
+    restartCancelBtn.disabled = state.restartBusy;
   }
 
   renderPending();
@@ -1220,10 +1248,44 @@ document.getElementById("refresh-btn").addEventListener("click", () => {
 });
 
 document.getElementById("start-host-btn").addEventListener("click", () => {
-  if (state.online) return;
+  if (!state.online) {
+    void enqueueAction(async () => {
+      const snap = await callAppTool("app_start_host", {});
+      if (snap) applySnapshot(snap);
+    });
+    return;
+  }
+  state.restartConfirmOpen = !state.restartConfirmOpen;
+  state.restartBlockedCount = 0;
+  render();
+});
+
+document.getElementById("restart-cancel-btn").addEventListener("click", () => {
+  state.restartConfirmOpen = false;
+  state.restartBlockedCount = 0;
+  render();
+});
+
+document.getElementById("restart-confirm-btn").addEventListener("click", () => {
   void enqueueAction(async () => {
-    const snap = await callAppTool("app_start_host", {});
-    if (snap) applySnapshot(snap);
+    state.restartBusy = true;
+    render();
+    try {
+      const force = Math.max(countActiveHostSessions(state.sessions), state.restartBlockedCount) > 0;
+      const res = await callAppTool("app_restart_host", { force });
+      if (res && res.blocked) {
+        state.restartBlockedCount = Number(res.active_count || 1);
+        state.restartConfirmOpen = true;
+        applySnapshot(res);
+      } else if (res) {
+        state.restartConfirmOpen = false;
+        state.restartBlockedCount = 0;
+        applySnapshot(res);
+      }
+    } finally {
+      state.restartBusy = false;
+      render();
+    }
   });
 });
 

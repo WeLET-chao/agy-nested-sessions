@@ -1043,6 +1043,65 @@ class TestAntigravityAppPlugin(unittest.TestCase):
         finally:
             host.shutdown()
 
+    def test_restart_host_blocks_active_and_allows_force_and_cli_parse(self) -> None:
+        import importlib.util
+        from agy_sessions import cli
+
+        server_py = os.path.join(PKG_ROOT, "app-plugin", "server", "app_mcp_server.py")
+        spec = importlib.util.spec_from_file_location("app_mcp_server_test", server_py)
+        assert spec is not None and spec.loader is not None
+        app_mcp_server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(app_mcp_server)
+
+        tools = app_mcp_server.build_tools()
+        restart_tool = [t for t in tools if t["name"] == "app_restart_host"]
+        self.assertEqual(len(restart_tool), 1)
+        self.assertEqual(restart_tool[0]["_meta"], app_mcp_server.APP_ONLY_META)
+
+        parsed = cli.build_parser().parse_args(["restart", "--force"])
+        self.assertEqual(parsed.command, "restart")
+        self.assertTrue(parsed.force)
+
+        with open(os.path.join(self.state_dir, "host.json"), "w", encoding="utf-8") as f:
+            json.dump({"pid": 999999, "port": 18888, "token": "tok-1"}, f)
+
+        snap_active = {
+            "online": True,
+            "host": {"pid": 999999, "port": 18888},
+            "sessions": [
+                {"id": "ses_run1", "state": "running", "acp_session_id": "acp-1"},
+                {"id": "ses_ext1", "state": "running", "acp_session_id": "external:conv-1"},
+            ],
+            "pending_permissions": [],
+            "pending_notifications": [],
+        }
+        snap_idle = {
+            **snap_active,
+            "host": {"pid": 888888, "port": 18889},
+            "sessions": [{"id": "ses_run1", "state": "idle", "acp_session_id": "acp-1"}],
+        }
+
+        with mock.patch.object(app_mcp_server, "try_get_snapshot", return_value=snap_active), \
+             mock.patch("os.kill") as mock_kill, \
+             mock.patch.object(app_mcp_server, "_spawn_host_locked") as mock_spawn:
+            blocked = app_mcp_server.restart_host(self.state_dir, self.repo_dir, force=False)
+            self.assertFalse(blocked["restarted"])
+            self.assertTrue(blocked["blocked"])
+            self.assertEqual(blocked["active_count"], 1)
+            mock_kill.assert_not_called()
+            mock_spawn.assert_not_called()
+
+        with mock.patch.object(app_mcp_server, "try_get_snapshot", side_effect=[snap_active, snap_idle]), \
+             mock.patch("os.kill", side_effect=[None, ProcessLookupError()]) as mock_kill, \
+             mock.patch.object(app_mcp_server, "_spawn_host_locked", return_value={"pid": 888888, "port": 18889}) as mock_spawn:
+            forced = app_mcp_server.restart_host(self.state_dir, self.repo_dir, force=True)
+            self.assertTrue(forced["restarted"])
+            self.assertFalse(forced["blocked"])
+            self.assertEqual(forced["old_pid"], 999999)
+            self.assertEqual(forced["host"]["pid"], 888888)
+            mock_kill.assert_any_call(999999, app_mcp_server.signal.SIGTERM)
+            mock_spawn.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

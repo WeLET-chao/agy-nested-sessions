@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -236,6 +237,51 @@ def try_get_snapshot(state_dir: str) -> dict[str, Any]:
         }
 
 
+def _count_active_host_sessions(sessions: list[dict[str, Any]]) -> int:
+    cnt = 0
+    for s in sessions:
+        if s.get("state") in ("running", "starting") and not str(s.get("acp_session_id") or "").startswith("external"):
+            cnt += 1
+    return cnt
+
+
+def _spawn_host_locked(state_dir: str, repo_path: str, timeout: float = 8.0) -> dict[str, Any]:
+    resolved_state = os.path.abspath(os.path.expanduser(state_dir))
+    os.makedirs(resolved_state, exist_ok=True)
+    resolved_repo = os.path.abspath(os.path.expanduser(repo_path))
+    log_path = os.path.join(resolved_state, "host.log")
+
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{resolved_repo}:{existing_pp}" if existing_pp else resolved_repo
+
+    with open(log_path, "a", encoding="utf-8") as log_f:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "agy_sessions.cli", "--state-dir", resolved_state, "host"],
+            cwd=resolved_repo if os.path.isdir(resolved_repo) else None,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_f,
+            stderr=log_f,
+            start_new_session=True,
+        )
+    _log(state_dir, f"ensure_host_running spawned host pid={proc.pid} log={log_path}")
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        info = read_host_info(resolved_state)
+        if info:
+            try:
+                post_host(info, "/user/snapshot", {}, timeout=1.5)
+                _log(state_dir, f"ensure_host_running ready port={info.get('port')}")
+                return info
+            except Exception:
+                pass
+        time.sleep(0.15)
+    _log(state_dir, "ensure_host_running timed out")
+    raise RuntimeError(f"Timed out starting SessionHost (see {log_path})")
+
+
 def ensure_host_running(state_dir: str, repo_path: str, timeout: float = 8.0) -> dict[str, Any]:
     snap = try_get_snapshot(state_dir)
     if snap.get("online"):
@@ -249,41 +295,64 @@ def ensure_host_running(state_dir: str, repo_path: str, timeout: float = 8.0) ->
             info = read_host_info(state_dir)
             assert info is not None
             return info
+        return _spawn_host_locked(state_dir, repo_path, timeout=timeout)
 
-        resolved_state = os.path.abspath(os.path.expanduser(state_dir))
-        os.makedirs(resolved_state, exist_ok=True)
-        resolved_repo = os.path.abspath(os.path.expanduser(repo_path))
-        log_path = os.path.join(resolved_state, "host.log")
 
-        env = os.environ.copy()
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{resolved_repo}:{existing_pp}" if existing_pp else resolved_repo
+def restart_host(
+    state_dir: str,
+    repo_path: str,
+    *,
+    force: bool = False,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
+    with _HOST_LOCK:
+        snap = try_get_snapshot(state_dir)
+        active_count = _count_active_host_sessions(snap.get("sessions") or [])
+        if snap.get("online") and active_count > 0 and not force:
+            _log(state_dir, f"restart_host blocked active_count={active_count}")
+            return {
+                **snap,
+                "restarted": False,
+                "blocked": True,
+                "active_count": active_count,
+            }
 
-        with open(log_path, "a", encoding="utf-8") as log_f:
-            proc = subprocess.Popen(
-                [sys.executable, "-m", "agy_sessions.cli", "--state-dir", resolved_state, "host"],
-                cwd=resolved_repo if os.path.isdir(resolved_repo) else None,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=log_f,
-                stderr=log_f,
-                start_new_session=True,
-            )
-        _log(state_dir, f"ensure_host_running spawned host pid={proc.pid} log={log_path}")
-
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            info = read_host_info(resolved_state)
-            if info:
+        info = read_host_info(state_dir)
+        old_pid = int(info["pid"]) if info and info.get("pid") else None
+        if old_pid:
+            try:
+                os.kill(old_pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+            wait_deadline = time.monotonic() + 4.0
+            while time.monotonic() < wait_deadline:
                 try:
-                    post_host(info, "/user/snapshot", {}, timeout=1.5)
-                    _log(state_dir, f"ensure_host_running ready port={info.get('port')}")
-                    return info
-                except Exception:
+                    os.kill(old_pid, 0)
+                except ProcessLookupError:
+                    break
+                except PermissionError:
+                    break
+                time.sleep(0.1)
+            resolved_state = os.path.abspath(os.path.expanduser(state_dir))
+            info_path = os.path.join(resolved_state, "host.json")
+            cur_info = read_host_info(resolved_state)
+            if cur_info and cur_info.get("pid") == old_pid and os.path.exists(info_path):
+                try:
+                    os.remove(info_path)
+                except OSError:
                     pass
-            time.sleep(0.15)
-        _log(state_dir, "ensure_host_running timed out")
-        raise RuntimeError(f"Timed out starting SessionHost (see {log_path})")
+
+        _spawn_host_locked(state_dir, repo_path, timeout=timeout)
+        new_snap = try_get_snapshot(state_dir)
+        new_pid = (new_snap.get("host") or {}).get("pid")
+        _log(state_dir, f"restart_host ok old_pid={old_pid} new_pid={new_pid}")
+        return {
+            **new_snap,
+            "restarted": True,
+            "blocked": False,
+            "active_count": 0,
+            "old_pid": old_pid,
+        }
 
 
 def build_tools() -> list[dict[str, Any]]:
@@ -467,6 +536,17 @@ def build_tools() -> list[dict[str, Any]]:
             "name": "app_start_host",
             "description": "App UI tool: start the local SessionHost daemon if offline.",
             "inputSchema": {"type": "object", "properties": {}},
+            "_meta": APP_ONLY_META,
+        },
+        {
+            "name": "app_restart_host",
+            "description": "App UI tool: restart the local SessionHost daemon (blocks if ACP sessions are running unless force=true).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "force": {"type": "boolean", "default": False},
+                },
+            },
             "_meta": APP_ONLY_META,
         },
         {
@@ -800,6 +880,11 @@ class AppMcpServer:
             ensure_host_running(self.state_dir, self.repo_path)
             snap = try_get_snapshot(self.state_dir)
             return self._ok_result("Host started", snap)
+
+        if name == "app_restart_host":
+            res = restart_host(self.state_dir, self.repo_path, force=bool(args.get("force")))
+            msg = "Host restarted" if res.get("restarted") else f"Restart blocked: {res.get('active_count', 0)} active"
+            return self._ok_result(msg, res)
 
         if name == "app_get_transcript":
             info = read_host_info(self.state_dir)

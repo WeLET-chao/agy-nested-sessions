@@ -199,6 +199,17 @@ export function isExternalRoot(session) {
   return Boolean(session && String(session.acp_session_id || "").startsWith("external"));
 }
 
+export function countActiveHostSessions(sessions) {
+  let count = 0;
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    if (!s) continue;
+    if ((s.state === "running" || s.state === "starting") && !isExternalRoot(s)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function extractExternalConvId(session) {
   const acpId = String((session && session.acp_session_id) || "");
   if (!acpId.startsWith("external:")) return "";

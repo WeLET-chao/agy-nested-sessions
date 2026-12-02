@@ -1184,6 +1184,30 @@ const html = `<!DOCTYPE html>
       justify-content: space-between;
       gap: 8px;
     }
+    .restart-banner {
+      margin: 8px 12px 0;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      color: var(--fg-primary);
+      background: var(--bg-secondary);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .restart-banner.warn {
+      border-color: color-mix(in srgb, var(--warn-text) 45%, transparent);
+      background: color-mix(in srgb, var(--warn-text) 8%, var(--bg-secondary));
+    }
+    .restart-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
     details.more-opts summary, details.manual-box summary {
       cursor: pointer;
       font-size: 12px;
@@ -1223,6 +1247,14 @@ const html = `<!DOCTYPE html>
     <div id="error-box" class="error-banner" hidden>
       <span id="error-text"></span>
       <button type="button" id="error-close-btn" class="ghost">×</button>
+    </div>
+
+    <div id="restart-bar" class="restart-banner" hidden>
+      <span id="restart-text"></span>
+      <div class="restart-actions">
+        <button type="button" id="restart-confirm-btn">确认重启</button>
+        <button type="button" id="restart-cancel-btn" class="ghost">取消</button>
+      </div>
     </div>
 
     <div id="workspace" class="workspace">
