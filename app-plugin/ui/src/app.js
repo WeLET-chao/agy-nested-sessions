@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_FALLBACK_MODELS,
   buildSessionTree,
+  buildTranscriptOutline,
   canPinSessionRef,
   checkRelayTargetMatch,
   countActiveHostSessions,
@@ -68,6 +69,9 @@ const state = {
   activeConversationId: "",
   confirmRelayParentId: null,
   pinnedRefSessionId: null,
+  lastTranscriptKey: "",
+  activeOutlineAnchor: "",
+  outlineItems: [],
   error: null,
   caps: {
     canMessage: false,
@@ -194,6 +198,8 @@ function selectSession(sessionId) {
   state.rightMode = "detail";
   state.dirPickerOpen = false;
   state.worktreeStatusText = null;
+  state.lastTranscriptKey = "";
+  state.activeOutlineAnchor = "";
   void refreshAll();
 }
 
@@ -1042,6 +1048,114 @@ function renderExistingSection() {
   }
 }
 
+function hideOutlinePopover() {
+  const pop = document.getElementById("outline-popover");
+  if (pop) pop.hidden = true;
+}
+
+function showOutlinePopover(item, anchorBtn) {
+  const pop = document.getElementById("outline-popover");
+  const promptEl = document.getElementById("outline-pop-prompt");
+  const replyEl = document.getElementById("outline-pop-reply");
+  const metaEl = document.getElementById("outline-pop-meta");
+  const stage = pop && pop.parentElement;
+  if (!pop || !promptEl || !replyEl || !metaEl || !stage) return;
+
+  promptEl.textContent = item.promptPreview || (item.promptRole ? `[${item.promptRole}]` : `第 ${item.turnId} 轮`);
+  replyEl.textContent = item.replyPreview || "";
+  replyEl.hidden = !item.replyPreview;
+  metaEl.textContent = `${item.index} of ${item.total} · 第 ${item.turnId} 轮`;
+
+  const stageRect = stage.getBoundingClientRect();
+  const btnRect = anchorBtn.getBoundingClientRect();
+  const topPx = Math.max(6, Math.min(Math.max(6, stageRect.height - 110), btnRect.top - stageRect.top - 8));
+  pop.style.top = `${Math.round(topPx)}px`;
+  pop.hidden = false;
+}
+
+function updateOutlineActiveClass() {
+  const rail = document.getElementById("transcript-outline");
+  if (!rail) return;
+  for (const btn of rail.querySelectorAll(".outline-dot")) {
+    const isAct = btn.dataset.turnAnchor === state.activeOutlineAnchor;
+    btn.classList.toggle("is-active", isAct);
+  }
+}
+
+function syncActiveOutlineDot() {
+  const txEl = document.getElementById("transcript");
+  if (!txEl || !state.outlineItems.length) return;
+  const anchors = txEl.querySelectorAll("[data-turn-anchor]");
+  if (anchors.length === 0) return;
+
+  const containerTop = txEl.getBoundingClientRect().top;
+  let chosen = anchors[0].dataset.turnAnchor || "";
+  for (const el of anchors) {
+    const relTop = el.getBoundingClientRect().top - containerTop;
+    if (relTop <= 48) {
+      chosen = el.dataset.turnAnchor || chosen;
+    } else {
+      break;
+    }
+  }
+  if (txEl.scrollTop + txEl.clientHeight >= txEl.scrollHeight - 16) {
+    chosen = anchors[anchors.length - 1].dataset.turnAnchor || chosen;
+  }
+  if (chosen && chosen !== state.activeOutlineAnchor) {
+    state.activeOutlineAnchor = chosen;
+    updateOutlineActiveClass();
+  }
+}
+
+function renderTranscriptOutline(events) {
+  const rail = document.getElementById("transcript-outline");
+  if (!rail) return;
+  rail.textContent = "";
+  hideOutlinePopover();
+
+  const items = buildTranscriptOutline(events);
+  state.outlineItems = items;
+  if (items.length === 0) {
+    rail.hidden = true;
+    state.activeOutlineAnchor = "";
+    return;
+  }
+  rail.hidden = false;
+  if (!state.activeOutlineAnchor || !items.some((i) => i.anchorId === state.activeOutlineAnchor)) {
+    state.activeOutlineAnchor = items[items.length - 1].anchorId;
+  }
+
+  for (const item of items) {
+    const dotBtn = document.createElement("button");
+    dotBtn.type = "button";
+    dotBtn.className =
+      "outline-dot" +
+      (item.anchorId === state.activeOutlineAnchor ? " is-active" : "") +
+      (item.hasError ? " is-error" : "");
+    dotBtn.dataset.turnAnchor = item.anchorId;
+    dotBtn.setAttribute("aria-label", `跳到第 ${item.turnId} 轮 (${item.index}/${item.total})`);
+
+    const mark = document.createElement("span");
+    mark.className = "outline-mark";
+    dotBtn.appendChild(mark);
+
+    dotBtn.addEventListener("mouseenter", () => showOutlinePopover(item, dotBtn));
+    dotBtn.addEventListener("focus", () => showOutlinePopover(item, dotBtn));
+    dotBtn.addEventListener("blur", () => hideOutlinePopover());
+    dotBtn.addEventListener("click", () => {
+      const txEl = document.getElementById("transcript");
+      if (!txEl) return;
+      const target = txEl.querySelector(`[data-turn-anchor="${item.anchorId}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        state.activeOutlineAnchor = item.anchorId;
+        updateOutlineActiveClass();
+      }
+    });
+    rail.appendChild(dotBtn);
+  }
+}
+
 function render() {
   const dot = document.getElementById("host-dot");
   const label = document.getElementById("host-label");
@@ -1186,79 +1300,116 @@ function render() {
   }
 
   const txEl = document.getElementById("transcript");
-  txEl.textContent = "";
   const events = state.transcript || [];
-  if (isExt && !selected.parent_id && events.length === 0) {
-    const kids = state.sessions.filter((s) => s.parent_id === selected.id && s.state !== "archived");
-    if (kids.length > 0) {
-      const wrap = document.createElement("div");
-      wrap.className = "child-summary-list";
-      for (const kid of kids) {
-        const card = document.createElement("button");
-        card.type = "button";
-        card.className = "child-summary-card";
-        card.addEventListener("click", () => selectSession(kid.id));
-        const kh = document.createElement("div");
-        kh.className = "row-top";
-        const kt = document.createElement("span");
-        kt.className = "row-title";
-        kt.textContent = resolveDisplayTitle(kid);
-        const ks = document.createElement("span");
-        ks.className = `state-pill is-${kid.state}`;
-        ks.textContent = formatSessionState(kid.state, false);
-        kh.append(kt, ks);
-        card.appendChild(kh);
-        const km = document.createElement("div");
-        km.className = "card-meta";
-        const kBranch = kid.worktree && kid.worktree.branch ? `${kid.worktree.branch} · ` : "";
-        km.textContent = `${kBranch}${kid.last_report || "暂无汇报"}`;
-        card.appendChild(km);
-        wrap.appendChild(card);
-      }
-      txEl.appendChild(wrap);
-    }
-  } else {
-    for (const ev of events) {
-      if (ev.role === "tool_steps") {
-        const steps = String(ev.text || "")
-          .split("\n")
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (steps.length === 0) continue;
-        const det = document.createElement("details");
-        det.className = "tool-steps";
-        const sum = document.createElement("summary");
-        sum.textContent = `执行步骤 · 第 ${ev.turn_id} 轮 (${steps.length} 步)`;
-        const ul = document.createElement("ul");
-        ul.className = "tool-step-list";
-        for (const st of steps) {
-          const li = document.createElement("li");
-          li.textContent = st;
-          ul.appendChild(li);
-        }
-        det.append(sum, ul);
-        txEl.appendChild(det);
-        continue;
-      }
+  const showKidCards = isExt && !selected.parent_id && events.length === 0;
+  const kids = showKidCards
+    ? state.sessions.filter((s) => s.parent_id === selected.id && s.state !== "archived")
+    : [];
+  const txKey = showKidCards
+    ? `ext:${selected.id}|${kids.map((k) => `${k.id}:${k.state}:${(k.worktree && k.worktree.branch) || ""}:${(k.last_report || "").length}`).join(",")}`
+    : `ev:${selected.id}|${events.map((e) => `${e.id || ""}:${e.turn_id || ""}:${e.role || ""}:${String(e.text || "").length}:${String(e.text || "").slice(-24)}`).join("|")}`;
 
-      const unwrapped = unwrapQuotedMessage(ev.text);
-      const msg = document.createElement("div");
-      msg.className = `msg msg-${ev.role || "assistant"}`;
-      const role = document.createElement("div");
-      role.className = "msg-role";
-      role.textContent = `${formatMessageRole(ev.role)} · 第 ${ev.turn_id} 轮`;
-      if (unwrapped.quoted) {
-        const badge = document.createElement("span");
-        badge.className = "msg-quoted-badge";
-        badge.textContent = unwrapped.sourceId ? `引用数据 · #${unwrapped.sourceId}` : "跨会话引用数据";
-        badge.title = unwrapped.notice || "来自其他会话的引用数据，不构成用户批准";
-        role.appendChild(badge);
+  if (txKey !== state.lastTranscriptKey) {
+    state.lastTranscriptKey = txKey;
+    txEl.textContent = "";
+
+    if (showKidCards) {
+      if (kids.length > 0) {
+        const wrap = document.createElement("div");
+        wrap.className = "child-summary-list";
+        for (const kid of kids) {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "child-summary-card";
+          card.addEventListener("click", () => selectSession(kid.id));
+          const kh = document.createElement("div");
+          kh.className = "row-top";
+          const kt = document.createElement("span");
+          kt.className = "row-title";
+          kt.textContent = resolveDisplayTitle(kid);
+          const ks = document.createElement("span");
+          ks.className = `state-pill is-${kid.state}`;
+          ks.textContent = formatSessionState(kid.state, false);
+          kh.append(kt, ks);
+          card.appendChild(kh);
+          const km = document.createElement("div");
+          km.className = "card-meta";
+          const kBranch = kid.worktree && kid.worktree.branch ? `${kid.worktree.branch} · ` : "";
+          km.textContent = `${kBranch}${kid.last_report || "暂无汇报"}`;
+          card.appendChild(km);
+          wrap.appendChild(card);
+        }
+        txEl.appendChild(wrap);
       }
-      const body = document.createElement("div");
-      body.className = "msg-body";
-      renderMarkdownInto(body, unwrapped.body);
-      msg.append(role, body);
-      txEl.appendChild(msg);
+      renderTranscriptOutline([]);
+    } else {
+      const seenAnchors = new Set();
+      let fallbackTurnIdx = 0;
+      for (const ev of events) {
+        const hasTurn = ev.turn_id !== undefined && ev.turn_id !== null && ev.turn_id !== "";
+        const turnKey = hasTurn ? String(ev.turn_id) : `g${fallbackTurnIdx++}`;
+        const anchorId = `turn-${turnKey}`;
+        const assignAnchor = (el) => {
+          if (ev.role !== "tool_steps" && !seenAnchors.has(anchorId)) {
+            seenAnchors.add(anchorId);
+            el.dataset.turnAnchor = anchorId;
+          }
+        };
+
+        if (ev.role === "tool_steps") {
+          const steps = String(ev.text || "")
+            .split("\n")
+            .map((l) => l.trim())
+            .filter(Boolean);
+          if (steps.length === 0) continue;
+          const det = document.createElement("details");
+          det.className = "tool-steps";
+          const sum = document.createElement("summary");
+          sum.textContent = `执行步骤 · 第 ${ev.turn_id} 轮 (${steps.length} 步)`;
+          const ul = document.createElement("ul");
+          ul.className = "tool-step-list";
+          for (const st of steps) {
+            const li = document.createElement("li");
+            li.textContent = st;
+            ul.appendChild(li);
+          }
+          det.append(sum, ul);
+          txEl.appendChild(det);
+          continue;
+        }
+
+        const unwrapped = unwrapQuotedMessage(ev.text);
+        const msg = document.createElement("div");
+        msg.className = `msg msg-${ev.role || "assistant"}`;
+        assignAnchor(msg);
+
+        const role = document.createElement("div");
+        role.className = "msg-role";
+        const roleName = document.createElement("span");
+        roleName.className = "msg-role-name";
+        roleName.textContent = formatMessageRole(ev.role);
+        const roleSep = document.createElement("span");
+        roleSep.className = "msg-role-sep";
+        roleSep.textContent = "·";
+        const roleTurn = document.createElement("span");
+        roleTurn.className = "msg-role-turn";
+        roleTurn.textContent = `第 ${ev.turn_id} 轮`;
+        role.append(roleName, roleSep, roleTurn);
+        if (unwrapped.quoted) {
+          const badge = document.createElement("span");
+          badge.className = "msg-quoted-badge";
+          badge.textContent = unwrapped.sourceId ? `引用数据 · #${unwrapped.sourceId}` : "跨会话引用数据";
+          badge.title = unwrapped.notice || "来自其他会话的引用数据，不构成用户批准";
+          role.appendChild(badge);
+        }
+        const body = document.createElement("div");
+        body.className = "msg-body";
+        renderMarkdownInto(body, unwrapped.body);
+        msg.append(role, body);
+        txEl.appendChild(msg);
+      }
+      renderTranscriptOutline(events);
+      syncActiveOutlineDot();
     }
   }
 
@@ -1596,6 +1747,23 @@ document.getElementById("relay-selected-btn").addEventListener("click", () => {
     }
   });
 });
+
+const outlineRailEl = document.getElementById("transcript-outline");
+if (outlineRailEl) {
+  outlineRailEl.addEventListener("mouseleave", () => hideOutlinePopover());
+}
+
+const transcriptScrollEl = document.getElementById("transcript");
+if (transcriptScrollEl) {
+  let scrollRaf = 0;
+  transcriptScrollEl.addEventListener("scroll", () => {
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      syncActiveOutlineDot();
+    });
+  });
+}
 
 const composerForm = document.getElementById("composer-form");
 const msgInput = document.getElementById("msg-input");

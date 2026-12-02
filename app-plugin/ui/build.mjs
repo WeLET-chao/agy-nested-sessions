@@ -874,14 +874,112 @@ const html = `<!DOCTYPE html>
       flex-shrink: 0;
       overflow-y: auto;
     }
+    .transcript-stage {
+      position: relative;
+      display: flex;
+      flex: 1 1 0;
+      min-height: 0;
+      gap: 4px;
+    }
     .transcript {
       display: flex;
       flex-direction: column;
       gap: 8px;
       flex: 1 1 0;
       min-height: 0;
+      min-width: 0;
       overflow-y: auto;
       padding-right: 2px;
+    }
+    .outline-rail {
+      width: 18px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 0;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .outline-rail::-webkit-scrollbar {
+      display: none;
+    }
+    .outline-dot {
+      width: 16px;
+      height: 14px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      border-radius: 4px;
+    }
+    .outline-dot:hover:not(:disabled) {
+      background: transparent;
+    }
+    .outline-mark {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--border);
+      transition: background 0.12s ease, height 0.12s ease, transform 0.12s ease;
+    }
+    .outline-dot:hover .outline-mark,
+    .outline-dot:focus-visible .outline-mark {
+      background: var(--fg-secondary);
+      transform: scale(1.15);
+    }
+    .outline-dot.is-active .outline-mark {
+      width: 6px;
+      height: 14px;
+      background: var(--fg-primary);
+    }
+    .outline-dot.is-error .outline-mark {
+      background: var(--error-text);
+    }
+    .outline-popover {
+      position: absolute;
+      right: 24px;
+      top: 8px;
+      width: min(260px, calc(100% - 34px));
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-primary);
+      border: 1px solid var(--border);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      pointer-events: none;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .outline-pop-prompt {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg-primary);
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .outline-pop-reply {
+      font-size: 12px;
+      color: var(--fg-secondary);
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .outline-pop-meta {
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
     }
     .msg {
       border-radius: var(--radius-md);
@@ -907,19 +1005,36 @@ const html = `<!DOCTYPE html>
       border-color: color-mix(in srgb, var(--error-text) 28%, transparent);
     }
     .msg-role {
-      font-size: 11px;
+      font-family: var(--ui-font-sans);
+      font-size: 12.5px;
       font-weight: 500;
+      line-height: 1.35;
       text-transform: none;
-      color: var(--fg-muted);
+      color: var(--fg-secondary);
+      font-variant-numeric: tabular-nums;
       display: flex;
       align-items: center;
       flex-wrap: wrap;
       gap: 6px;
+      margin-bottom: 2px;
+    }
+    .msg-role-name {
+      font-weight: 600;
+      color: var(--fg-primary);
+    }
+    .msg-role-sep {
+      color: var(--fg-muted);
+    }
+    .msg-role-turn {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--fg-muted);
     }
     .msg-quoted-badge {
       padding: 1px 6px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 11.5px;
+      line-height: 1.3;
       font-weight: 400;
       background: var(--bg-tertiary);
       color: var(--fg-secondary);
@@ -1018,10 +1133,13 @@ const html = `<!DOCTYPE html>
     }
     details.tool-steps {
       background: var(--bg-secondary);
+      border: 1px solid var(--border-subtle);
       border-radius: var(--radius-sm);
-      padding: 6px 9px;
-      font-size: 12px;
+      padding: 6px 10px;
+      font-family: var(--ui-font-sans);
+      font-size: 12.5px;
       color: var(--fg-secondary);
+      font-variant-numeric: tabular-nums;
     }
     details.tool-steps summary {
       cursor: pointer;
@@ -1447,7 +1565,15 @@ const html = `<!DOCTYPE html>
           </div>
           <div id="detail-meta" class="detail-meta-line"></div>
           <pre id="worktree-status-box" class="status-pre scroller" hidden></pre>
-          <div id="transcript" class="transcript scroller"></div>
+          <div class="transcript-stage">
+            <div id="transcript" class="transcript scroller"></div>
+            <nav id="transcript-outline" class="outline-rail" aria-label="对话大纲" hidden></nav>
+            <div id="outline-popover" class="outline-popover" hidden>
+              <div id="outline-pop-prompt" class="outline-pop-prompt"></div>
+              <div id="outline-pop-reply" class="outline-pop-reply"></div>
+              <div id="outline-pop-meta" class="outline-pop-meta"></div>
+            </div>
+          </div>
 
           <form id="composer-form" class="composer">
             <label for="msg-input" class="sr-only">发送消息</label>

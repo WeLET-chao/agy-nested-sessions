@@ -386,6 +386,66 @@ export function unwrapQuotedMessage(text) {
   };
 }
 
+export function stripMarkdownPreview(text, maxLen = 84) {
+  const unwrapped = unwrapQuotedMessage(text).body;
+  let cleaned = String(unwrapped || "")
+    .replace(/```[^\n]*\n([\s\S]*?)```/g, " $1 ")
+    .replace(/```/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*>[ \t]?/gm, "")
+    .replace(/^[ \t]*(?:[-*]|\d+\.)[ \t]+/gm, "")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (maxLen > 1 && cleaned.length > maxLen) {
+    cleaned = cleaned.slice(0, maxLen - 1) + "…";
+  }
+  return cleaned;
+}
+
+export function buildTranscriptOutline(events) {
+  const byTurn = new Map();
+  let fallbackIdx = 0;
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (!ev || ev.role === "tool_steps") continue;
+    const rawTurn = ev.turn_id;
+    const hasTurn = rawTurn !== undefined && rawTurn !== null && rawTurn !== "";
+    const key = hasTurn ? String(rawTurn) : `g${fallbackIdx++}`;
+    if (!byTurn.has(key)) {
+      byTurn.set(key, {
+        turnId: hasTurn ? rawTurn : key,
+        anchorId: `turn-${key}`,
+        promptRole: "",
+        promptPreview: "",
+        replyPreview: "",
+        hasError: false,
+      });
+    }
+    const entry = byTurn.get(key);
+    const role = String(ev.role || "").trim().toLowerCase();
+    if (role === "user" || role === "agent" || role === "system") {
+      if (!entry.promptPreview) {
+        entry.promptRole = formatMessageRole(role);
+        entry.promptPreview = stripMarkdownPreview(ev.text, 76);
+      }
+    } else if (role === "error") {
+      entry.hasError = true;
+      entry.replyPreview = stripMarkdownPreview(ev.text, 96) || entry.replyPreview;
+    } else {
+      const prev = stripMarkdownPreview(ev.text, 96);
+      if (prev) entry.replyPreview = prev;
+    }
+  }
+  const items = Array.from(byTurn.values());
+  const total = items.length;
+  return items.map((item, idx) => ({
+    ...item,
+    index: idx + 1,
+    total,
+  }));
+}
+
 const INLINE_TOKEN_RE =
   /\[([^\]]+)\]\((file:\/\/[^)\s]+)\)|\[([^\]]+)\]\(#(ses_[0-9a-f]{8})\)|#(ses_[0-9a-f]{8})|`([^`\n]+)`|\*\*((?:(?!\*\*).)+?)\*\*/g;
 const INLINE_TOKEN_NO_BOLD_RE =

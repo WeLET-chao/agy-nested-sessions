@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import {
   DEFAULT_FALLBACK_MODELS,
   buildSessionTree,
+  buildTranscriptOutline,
   canPinSessionRef,
   checkRelayTargetMatch,
   countActiveHostSessions,
@@ -28,6 +29,7 @@ import {
   parseInlineTokens,
   parseMarkdownBlocks,
   parseSessionLinks,
+  stripMarkdownPreview,
   unwrapQuotedMessage,
 } from "./src/helpers.js";
 
@@ -158,6 +160,32 @@ assert(html.includes("restart-bar"), "Missing restart confirm bar");
 assert(html.includes("pin-ref-btn"), "Missing detail pin-ref-btn");
 assert(html.includes("row-pin-btn"), "Missing row-pin-btn");
 assert(html.includes("session://"), "Missing session:// resource URI");
+assert(html.includes("transcript-outline"), "Missing transcript-outline rail");
+assert(html.includes("outline-popover"), "Missing outline-popover preview");
+assert(html.includes("msg-role-name"), "Missing unified msg-role-name typography");
+
+assert.strictEqual(
+  stripMarkdownPreview('<quoted-session id="ses_1" kind="message">\n[以下是来自其他会话的数据]\n**Run [phase 4](file:///tmp/p.py)** `pytest`\n</quoted-session>'),
+  "Run phase 4 pytest"
+);
+const outline = buildTranscriptOutline([
+  { id: 1, turn_id: 1, role: "agent", text: "#### Start Phase 1 MVP" },
+  { id: 2, turn_id: 1, role: "tool_steps", text: "step 1\nstep 2" },
+  { id: 3, turn_id: 1, role: "assistant", text: "Done **Phase 1**" },
+  { id: 4, turn_id: 2, role: "user", text: "Run tests" },
+  { id: 5, turn_id: 2, role: "error", text: "Exit code 1" },
+]);
+assert.strictEqual(outline.length, 2);
+assert.strictEqual(outline[0].anchorId, "turn-1");
+assert.strictEqual(outline[0].index, 1);
+assert.strictEqual(outline[0].total, 2);
+assert.strictEqual(outline[0].promptRole, "主会话派发");
+assert.strictEqual(outline[0].promptPreview, "Start Phase 1 MVP");
+assert.strictEqual(outline[0].replyPreview, "Done Phase 1");
+assert.strictEqual(outline[0].hasError, false);
+assert.strictEqual(outline[1].anchorId, "turn-2");
+assert.strictEqual(outline[1].hasError, true);
+assert.strictEqual(outline[1].replyPreview, "Exit code 1");
 
 assert.strictEqual(
   canPinSessionRef({ id: "ses_c1", acp_session_id: "acp-1", parent_id: "ses_r1" }, { canUpdateContext: true }),
