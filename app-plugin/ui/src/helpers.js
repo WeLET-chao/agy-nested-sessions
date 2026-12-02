@@ -210,6 +210,37 @@ export function countActiveHostSessions(sessions) {
   return count;
 }
 
+export function canPinSessionRef(session, caps) {
+  if (!caps || !caps.canUpdateContext || !session) return false;
+  if (isExternalRoot(session) && !session.parent_id) return false;
+  return true;
+}
+
+export function formatSessionRefContext(session, displayTitle = "") {
+  if (!session || !session.id) return { content: [] };
+  const title = String(displayTitle || session.title || session.id).trim();
+  const branch = (session.worktree && session.worktree.branch) || "";
+  const lines = [`[引用子会话] ${title} (#${session.id})`, `session_id=${session.id}`, `state=${session.state || "idle"}`];
+  if (branch) lines.push(`branch=${branch}`);
+  if (session.cwd) lines.push(`cwd=${session.cwd}`);
+  if (session.last_report) lines.push(`last_report=${session.last_report}`);
+  lines.push("（用户在 Nested Sessions 面板中主动引用此子会话，请针对该 session_id 执行查看、发消息或验收操作。）");
+  const descParts = [session.state || "idle"];
+  if (branch) descParts.push(branch);
+  return {
+    content: [
+      { type: "text", text: lines.join("\n") },
+      {
+        type: "resource_link",
+        uri: `session://${session.id}`,
+        name: `${title} (#${session.id})`,
+        description: descParts.join(" · "),
+        mimeType: "text/markdown",
+      },
+    ],
+  };
+}
+
 export function extractExternalConvId(session) {
   const acpId = String((session && session.acp_session_id) || "");
   if (!acpId.startsWith("external:")) return "";

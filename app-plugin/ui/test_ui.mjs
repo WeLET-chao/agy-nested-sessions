@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import {
   DEFAULT_FALLBACK_MODELS,
   buildSessionTree,
+  canPinSessionRef,
   checkRelayTargetMatch,
   countActiveHostSessions,
   createActionQueue,
@@ -16,6 +17,7 @@ import {
   formatMessageRole,
   formatProjectShortcutLabel,
   formatRelayMessage,
+  formatSessionRefContext,
   formatSessionState,
   formatShortPath,
   getSurfaceCapabilities,
@@ -153,6 +155,38 @@ assert(html.includes(".file-link"), "Missing file:// clickable link CSS");
 assert(html.includes("待回传 →"), "Missing target-aware relay header");
 assert(html.includes("app_restart_host"), "Missing app_restart_host call");
 assert(html.includes("restart-bar"), "Missing restart confirm bar");
+assert(html.includes("pin-ref-btn"), "Missing detail pin-ref-btn");
+assert(html.includes("row-pin-btn"), "Missing row-pin-btn");
+assert(html.includes("session://"), "Missing session:// resource URI");
+
+assert.strictEqual(
+  canPinSessionRef({ id: "ses_c1", acp_session_id: "acp-1", parent_id: "ses_r1" }, { canUpdateContext: true }),
+  true
+);
+assert.strictEqual(
+  canPinSessionRef({ id: "ses_ext", acp_session_id: "external:123", parent_id: null }, { canUpdateContext: true }),
+  false
+);
+assert.strictEqual(
+  canPinSessionRef({ id: "ses_c1", acp_session_id: "acp-1", parent_id: "ses_r1" }, { canUpdateContext: false }),
+  false
+);
+const pinnedCtx = formatSessionRefContext(
+  {
+    id: "ses_51348580",
+    title: "Phase 3 Worker",
+    state: "running",
+    cwd: "/tmp/wt/ses_51348580",
+    worktree: { branch: "feat/phase3" },
+  },
+  "Phase 3 Worker"
+);
+assert.strictEqual(pinnedCtx.content.length, 2);
+assert.strictEqual(pinnedCtx.content[0].type, "text");
+assert(pinnedCtx.content[0].text.includes("#ses_51348580"));
+assert(pinnedCtx.content[0].text.includes("feat/phase3"));
+assert.strictEqual(pinnedCtx.content[1].type, "resource_link");
+assert.strictEqual(pinnedCtx.content[1].uri, "session://ses_51348580");
 
 assert.strictEqual(
   countActiveHostSessions([

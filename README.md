@@ -43,7 +43,7 @@ MCP stdio / App Server (8 Tools)                            ──┘         �
 - **ACP Runtime**（[acp_runtime.py](agy_sessions/acp_runtime.py)）：每个托管会话启动独立 `agy acp --stdio --app-data-dir antigravity-cli` 进程（完全隔离，绝不写入 `~/.gemini/antigravity/`）；采用“有活动即重置”的空闲超时（`AGY_TURN_IDLE_TIMEOUT=600` 秒，单轮上限 `AGY_TURN_MAX_TIMEOUT=7200` 秒）及 1.5 秒节流流式落库。
 - **Host Daemon**（[host.py](agy_sessions/host.py)）：按会话串行消费收件箱、处理敏感权限阻塞审批、节流同步 worktree 实时 Git 分支、`SessionHost` 重启后按 `acp_session_id` 惰性恢复会话。
 - **Git Worktree 隔离**（[worktree.py](agy_sessions/worktree.py)）：按需为子会话创建独立分支（默认 `agy/<session_id>`），并在快照和回合结束时无子进程开销地同步当前 `HEAD` 分支名。
-- **App 插件与前端**（[app_mcp_server.py](app-plugin/server/app_mcp_server.py)、[app.js](app-plugin/ui/src/app.js)）：提供侧边面板（`aux_pane`）与左侧全局视图（`global`），内置按父会话分组的防误触回传卡片、纯 DOM XSS-safe Markdown 渲染（支持 `h1`–`h6`、加粗内嵌套代码、`file://` 点击跳转与 `<quoted-session>` 徽标折叠）。
+- **App 插件与前端**（[app_mcp_server.py](app-plugin/server/app_mcp_server.py)、[app.js](app-plugin/ui/src/app.js)）：提供侧边面板（`aux_pane`）与左侧全局视图（`global`），内置一键「引用」按钮（通过 `updateModelContext` + `session://` 资源直接将子会话挂为左侧主对话原生上下文胶囊）、按父会话分组的防误触回传卡片、纯 DOM XSS-safe Markdown 渲染（支持 `h1`–`h6`、加粗内嵌套代码、`file://` 点击跳转与 `<quoted-session>` 徽标折叠）。
 
 ---
 

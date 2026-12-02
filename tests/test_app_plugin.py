@@ -845,6 +845,10 @@ class TestAntigravityAppPlugin(unittest.TestCase):
                 },
             )
             self.assertFalse(start_call["result"]["isError"])
+            self.assertEqual(
+                start_call["result"]["structuredContent"].get("active_conversation_id"),
+                "conv-grouped-99",
+            )
             child_id = start_call["result"]["structuredContent"]["created"]["session_id"]
             wait_until(lambda: host.registry.get_session(child_id)["state"] == "idle")
 
@@ -1101,6 +1105,50 @@ class TestAntigravityAppPlugin(unittest.TestCase):
             self.assertEqual(forced["host"]["pid"], 888888)
             mock_kill.assert_any_call(999999, app_mcp_server.signal.SIGTERM)
             mock_spawn.assert_called_once()
+
+    def test_session_resource_read_returns_quoted_markdown(self) -> None:
+        import importlib.util
+
+        host = SessionHost(
+            db_path=self.db_path,
+            worktree_root=self.wt_root,
+            runtime_factory=lambda sess: FakeRuntime(sess["id"]),
+            expose_mcp=False,
+        )
+        port = host.start_http_server()
+        with open(os.path.join(self.state_dir, "host.json"), "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "port": port, "token": host.token, "db": self.db_path}, f)
+
+        try:
+            root = host.create_root_session(title="Root Ref", cwd=self.repo_dir, prompt="ready")
+            wait_until(lambda: host.registry.get_session(root["id"])["state"] == "idle")
+            child = host.call_tool(
+                root["id"],
+                "start_session",
+                {"title": "Ref Target", "initiation": "user_asked", "isolation": "worktree", "prompt": "do task"},
+            )
+            child_id = child["session_id"]
+            wait_until(lambda: host.registry.get_session(child_id)["state"] == "idle")
+
+            server_py = os.path.join(PKG_ROOT, "app-plugin", "server", "app_mcp_server.py")
+            spec = importlib.util.spec_from_file_location("app_mcp_server_res_test", server_py)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+
+            app_html = os.path.join(PKG_ROOT, "app-plugin", "ui", "dist", "app.html")
+            srv = mod.AppMcpServer(state_dir=self.state_dir, repo_path=PKG_ROOT, app_html_path=app_html)
+            resp = srv.handle_request({"jsonrpc": "2.0", "id": 9, "method": "resources/read", "params": {"uri": f"session://{child_id}"}})
+            assert resp is not None
+            contents = resp["result"]["contents"]
+            self.assertEqual(contents[0]["uri"], f"session://{child_id}")
+            self.assertEqual(contents[0]["mimeType"], "text/markdown")
+            text = contents[0]["text"]
+            self.assertIn(child_id, text)
+            self.assertIn("Ref Target", text)
+            self.assertIn(f'<quoted-session id="{child_id}" kind="resource">', text)
+        finally:
+            host.shutdown()
 
 
 if __name__ == "__main__":

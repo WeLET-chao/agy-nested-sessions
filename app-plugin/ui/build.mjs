@@ -715,8 +715,13 @@ const html = `<!DOCTYPE html>
       border-radius: var(--radius-sm);
       padding: 6px 8px;
       font-weight: 400;
+      cursor: pointer;
     }
     .session-row:hover { background: var(--bg-hover); }
+    .session-row:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
     .session-row.selected {
       background: var(--bg-tertiary);
     }
@@ -770,6 +775,37 @@ const html = `<!DOCTYPE html>
       font-size: 11px;
       color: var(--fg-muted);
       flex-shrink: 0;
+    }
+    .row-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .row-pin-btn {
+      height: 20px;
+      padding: 0 6px;
+      font-size: 11px;
+      border-radius: 999px;
+      background: var(--bg-secondary);
+      color: var(--fg-secondary);
+      opacity: 0;
+      transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+    }
+    .session-row:hover .row-pin-btn,
+    .session-row:focus-within .row-pin-btn,
+    .session-row.selected .row-pin-btn,
+    .row-pin-btn.is-pinned {
+      opacity: 1;
+    }
+    .row-pin-btn:hover:not(:disabled) {
+      background: var(--bg-tertiary);
+      color: var(--fg-primary);
+    }
+    .row-pin-btn.is-pinned {
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--accent);
+      font-weight: 500;
     }
     .state-pill.is-running { color: var(--success); }
     .state-pill.is-proposed { color: var(--warning); }
@@ -1402,6 +1438,7 @@ const html = `<!DOCTYPE html>
               <button type="button" id="copy-cwd-btn" class="icon-btn" aria-label="复制工作目录" title="复制工作目录">
                 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 4.5a1 1 0 0 1 1-1h3l1.3 1.4h6.1a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1V4.5z"/></svg>
               </button>
+              <button type="button" id="pin-ref-btn" class="soft" title="将此子会话挂到左侧主对话框作为引用胶囊" hidden>引用</button>
               <button type="button" id="wt-status-btn" class="ghost" title="查看 worktree git 改动">改动</button>
               <button type="button" id="archive-btn" class="ghost">归档</button>
               <button type="button" id="relay-selected-btn" class="soft" title="将当前子会话结果回传到主对话" hidden>回传</button>

@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_FALLBACK_MODELS,
   buildSessionTree,
+  canPinSessionRef,
   checkRelayTargetMatch,
   countActiveHostSessions,
   createActionQueue,
@@ -16,6 +17,7 @@ import {
   formatMessageRole,
   formatProjectShortcutLabel,
   formatRelayMessage,
+  formatSessionRefContext,
   formatSessionState,
   formatShortPath,
   getSurfaceCapabilities,
@@ -65,6 +67,7 @@ const state = {
   worktreeStatusText: null,
   activeConversationId: "",
   confirmRelayParentId: null,
+  pinnedRefSessionId: null,
   error: null,
   caps: {
     canMessage: false,
@@ -192,6 +195,21 @@ function selectSession(sessionId) {
   state.dirPickerOpen = false;
   state.worktreeStatusText = null;
   void refreshAll();
+}
+
+function togglePinSessionRef(session) {
+  if (!session || !state.caps.canUpdateContext) return;
+  void enqueueAction(async () => {
+    if (state.pinnedRefSessionId === session.id) {
+      await app.updateModelContext({ content: [] });
+      state.pinnedRefSessionId = null;
+    } else {
+      const payload = formatSessionRefContext(session, resolveDisplayTitle(session));
+      await app.updateModelContext(payload);
+      state.pinnedRefSessionId = session.id;
+    }
+    render();
+  });
 }
 
 function appendInlineNodes(container, text, tokens = null) {
@@ -646,6 +664,7 @@ function renderPending() {
         ctxBtn.addEventListener("click", () =>
           enqueueAction(async () => {
             await app.updateModelContext({ content: [{ type: "text", text: relayText }] });
+            state.pinnedRefSessionId = null;
           })
         );
         actions.appendChild(ctxBtn);
@@ -756,14 +775,22 @@ function renderPending() {
 function makeSessionRow(s, isChild) {
   const ext = isExternalRoot(s);
   const displayTitle = resolveDisplayTitle(s);
-  const btn = document.createElement("button");
-  btn.type = "button";
+  const btn = document.createElement("div");
+  btn.setAttribute("role", "button");
+  btn.tabIndex = 0;
   btn.className =
     "session-row" +
     (isChild ? " is-child" : "") +
     (state.selectedSessionId === s.id ? " selected" : "");
   btn.title = `${displayTitle} (#${s.id})${s.cwd ? `\n${s.cwd}` : ""}`;
   btn.addEventListener("click", () => selectSession(s.id));
+  btn.addEventListener("keydown", (e) => {
+    if (e.target !== btn) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      selectSession(s.id);
+    }
+  });
 
   const top = document.createElement("div");
   top.className = "row-top";
@@ -776,6 +803,23 @@ function makeSessionRow(s, isChild) {
   title.className = "row-title";
   title.textContent = displayTitle;
   titleWrap.appendChild(title);
+
+  const rightWrap = document.createElement("span");
+  rightWrap.className = "row-right";
+
+  if (canPinSessionRef(s, state.caps)) {
+    const isPinned = state.pinnedRefSessionId === s.id;
+    const pinBtn = document.createElement("button");
+    pinBtn.type = "button";
+    pinBtn.className = isPinned ? "row-pin-btn is-pinned" : "row-pin-btn";
+    pinBtn.textContent = isPinned ? "已引用" : "引用";
+    pinBtn.title = isPinned ? "点击取消左侧主对话框引用" : "挂到左侧主对话框作为引用胶囊";
+    pinBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePinSessionRef(s);
+    });
+    rightWrap.appendChild(pinBtn);
+  }
 
   const stateEl = document.createElement("span");
   if (ext && !isChild) {
@@ -791,7 +835,8 @@ function makeSessionRow(s, isChild) {
     const label = formatSessionState(s.state, false);
     stateEl.appendChild(document.createTextNode(ext && isChild ? `App·${label}` : label));
   }
-  top.append(titleWrap, stateEl);
+  rightWrap.appendChild(stateEl);
+  top.append(titleWrap, rightWrap);
   btn.appendChild(top);
 
   const subParts = [];
@@ -1110,6 +1155,15 @@ function render() {
   document.getElementById("copy-id-btn").title = `复制 ID (#${selected.id})`;
   document.getElementById("copy-cwd-btn").title = `复制工作目录 (${selected.cwd})`;
   document.getElementById("stop-btn").hidden = isExt || selected.state !== "running";
+  const pinBtn = document.getElementById("pin-ref-btn");
+  const showPin = canPinSessionRef(selected, state.caps);
+  pinBtn.hidden = !showPin;
+  if (showPin) {
+    const isPinned = state.pinnedRefSessionId === selected.id;
+    pinBtn.textContent = isPinned ? "已引用 ×" : "引用";
+    pinBtn.className = isPinned ? "primary" : "soft";
+    pinBtn.title = isPinned ? "已挂到左侧主对话框，点击取消引用" : "将此子会话挂到左侧主对话框作为引用胶囊";
+  }
   const relayBtn = document.getElementById("relay-selected-btn");
   relayBtn.hidden = !state.caps.canMessage || (isExt && !selected.parent_id);
   if (parentSess) {
@@ -1485,6 +1539,11 @@ document.getElementById("copy-cwd-btn").addEventListener("click", () => {
   if (selected) void copyText(selected.cwd);
 });
 
+document.getElementById("pin-ref-btn").addEventListener("click", () => {
+  const selected = state.sessions.find((s) => s.id === state.selectedSessionId);
+  if (selected) togglePinSessionRef(selected);
+});
+
 document.getElementById("wt-status-btn").addEventListener("click", () => {
   if (!state.selectedSessionId) return;
   if (state.worktreeStatusText) {
@@ -1570,6 +1629,10 @@ if (typeof document !== "undefined") {
 
 function applyHostContext(ctx) {
   if (!ctx) return;
+  const cid = ctx.conversationId || ctx.conversation_id;
+  if (typeof cid === "string" && cid.trim()) {
+    state.activeConversationId = cid.trim();
+  }
   if (ctx.theme) applyDocumentTheme(ctx.theme);
   if (ctx.styles && ctx.styles.variables) applyHostStyleVariables(ctx.styles.variables);
   if (ctx.styles && ctx.styles.css && ctx.styles.css.fonts) applyHostFonts(ctx.styles.css.fonts);

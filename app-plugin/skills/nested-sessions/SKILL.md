@@ -18,7 +18,7 @@ description: Use the Antigravity Nested Sessions MCP App (open_sessions_panel) a
 - Propose or start a child session with `start_session`:
   - `initiation`: `"own_initiative"` (waits in `proposed` until user opens it), `"offer"` (waits synchronously for `"new"` / `"here"`), or `"user_asked"` (starts immediately when user asked for a separate session).
   - Keep `isolation="worktree"` whenever code or files may be modified (`cwd` must already be a Git repo with >= 1 commit; for an empty/brand-new repo create an initial commit first or pass `isolation="shared"`).
-- In native App conversations, leave `caller_id` empty and pass `conversation_id` so the child attaches under this conversation's group.
+- In native App conversations, leave `caller_id` empty and pass `conversation_id` on both `start_session` and `open_sessions_panel` so the child attaches under this conversation's group and relay cards automatically verify the active target window.
 - Use `send_message` to deliver follow-up messages to running/idle child sessions; always quote the user's exact approval words when relaying permissions.
 - Use `list_sessions`, `get_session`, and `read_transcript` to verify child status and output before reporting to the user; use `dismiss_task` to withdraw an obsolete proposal.
 
