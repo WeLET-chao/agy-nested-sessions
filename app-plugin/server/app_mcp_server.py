@@ -382,6 +382,8 @@ def build_tools() -> list[dict[str, Any]]:
             "name": "start_session",
             "description": (
                 "Start or propose an isolated child session (default git worktree). "
+                "Use for new post-merge milestones/branches or parallel independent tasks; "
+                "for follow-ups/fixes on an existing unmerged branch or a user-referenced child, prefer send_message instead. "
                 "When called from an Antigravity App conversation without caller_id, attaches to the external root."
             ),
             "inputSchema": {
@@ -430,7 +432,11 @@ def build_tools() -> list[dict[str, Any]]:
         },
         {
             "name": "send_message",
-            "description": "Send a message to a session by id or unique short name.",
+            "description": (
+                "Send a follow-up message to an existing session by id or unique short name. "
+                "Prefer this over start_session when continuing fixes, QA, or review work on the same unmerged branch "
+                "or when the user explicitly references/pins a child session."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {

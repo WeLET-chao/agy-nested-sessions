@@ -15,6 +15,9 @@ description: Use the Antigravity Nested Sessions MCP App (open_sessions_panel) a
   3. **Fork an App 对话** (read-only `transcript.jsonl` brief) into a brand new Host-managed root with automatic wakeup without touching the original conversation.
 
 ## 2. Launching and Messaging Child Sessions
+- **Reuse vs. New Session (1 session ≈ 1 branch/milestone)**: check linked sessions (or any user-pinned `引用` context) before dispatching:
+  - Prefer `send_message` to continue an existing child session for fixes, QA polish, review follow-ups on the **same unmerged branch**, or whenever the user explicitly names or pins (`引用`) that session.
+  - Prefer `start_session` for a **new milestone/branch after the prior branch is merged into `main`**, for parallel independent tasks, or when a prior child's context has grown long and the task has shifted (align the new title with the new milestone, and archive merged sessions once done).
 - Propose or start a child session with `start_session`:
   - `initiation`: `"own_initiative"` (waits in `proposed` until user opens it), `"offer"` (waits synchronously for `"new"` / `"here"`), or `"user_asked"` (starts immediately when user asked for a separate session).
   - Keep `isolation="worktree"` whenever code or files may be modified (`cwd` must already be a Git repo with >= 1 commit; for an empty/brand-new repo create an initial commit first or pass `isolation="shared"`).
