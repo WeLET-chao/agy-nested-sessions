@@ -151,6 +151,9 @@ def read_host_info(state_dir: str) -> dict[str, Any] | None:
         return None
 
 
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def post_host(host_info: dict[str, Any], endpoint: str, body: dict[str, Any], timeout: float = 120.0) -> Any:
     url = f"http://127.0.0.1:{int(host_info['port'])}{endpoint}"
     req = urllib.request.Request(
@@ -163,7 +166,7 @@ def post_host(host_info: dict[str, Any], endpoint: str, body: dict[str, Any], ti
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="ignore")

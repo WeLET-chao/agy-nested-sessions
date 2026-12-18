@@ -1217,6 +1217,11 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
         self.assertEqual(snaps[0]["sessions"][0]["id"], "ses_rem1")
         self.assertIn("gpu-box-ssh", m_run.call_args[0][0])
 
+        ssh_cmd = remote_bridge._build_ssh_command(remotes[0])
+        self.assertTrue(all("\n" not in arg for arg in ssh_cmd))
+        self.assertIn("base64.b64decode", ssh_cmd[-1])
+        self.assertIn("ProxyHandler({})", remote_bridge._REMOTE_PROXY_PY)
+
     def test_aggregated_snapshot_and_remote_tool_routing(self) -> None:
         from agy_sessions import remote_bridge
 

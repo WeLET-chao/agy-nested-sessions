@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import shlex
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +28,7 @@ _REMOTE_PROXY_PY = (
     "        headers={'Content-Type': 'application/json', 'X-Agy-Token': str(info['token'])},\n"
     "        method='POST',\n"
     "    )\n"
-    "    with urllib.request.urlopen(r, timeout=float(req.get('timeout') or 10.0)) as resp:\n"
+    "    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=float(req.get('timeout') or 10.0)) as resp:\n"
     "        sys.stdout.write(resp.read().decode('utf-8'))\n"
     "except urllib.error.HTTPError as exc:\n"
     "    err = exc.read().decode('utf-8', errors='ignore') or str(exc)\n"
@@ -87,6 +89,9 @@ def load_remotes(state_dir: str) -> list[dict[str, Any]]:
 
 def _build_ssh_command(remote: dict[str, Any], *, connect_timeout: int = 5) -> list[str]:
     ctrl_path = os.path.join(tempfile.gettempdir(), "agy-ssh-%C.sock")
+    python_bin = str(remote.get("python") or "python3")
+    b64 = base64.b64encode(_REMOTE_PROXY_PY.encode("utf-8")).decode("ascii")
+    remote_cmd = f"{shlex.quote(python_bin)} -c 'import base64;exec(base64.b64decode(\"{b64}\"))'"
     return [
         "ssh",
         "-o",
@@ -101,9 +106,7 @@ def _build_ssh_command(remote: dict[str, Any], *, connect_timeout: int = 5) -> l
         f"ControlPath={ctrl_path}",
         *(remote.get("ssh_args") or []),
         str(remote["ssh_target"]),
-        str(remote.get("python") or "python3"),
-        "-c",
-        _REMOTE_PROXY_PY,
+        remote_cmd,
     ]
 
 
@@ -141,6 +144,12 @@ def _run_remote_proxy(
     try:
         return json.loads(stdout)
     except json.JSONDecodeError as exc:
+        lines = [ln.strip() for ln in stdout.splitlines() if ln.strip()]
+        if len(lines) > 1:
+            try:
+                return json.loads(lines[-1])
+            except json.JSONDecodeError:
+                pass
         raise RuntimeError(f"Invalid JSON from remote SSH proxy: {stdout[:160]}") from exc
 
 

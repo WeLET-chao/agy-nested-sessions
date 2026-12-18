@@ -1356,7 +1356,15 @@ function render() {
   if (tree.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = state.online || hasRemotes ? "暂无会话（点 新建 或 接入已有）" : "后台服务未启动";
+    const activeHost =
+      state.activeHostFilter !== "all"
+        ? state.hosts.find((h) => h.id === state.activeHostFilter)
+        : null;
+    if (activeHost && !activeHost.online) {
+      empty.textContent = `${activeHost.label || activeHost.id} 离线${activeHost.error ? `：${activeHost.error}` : ""}`;
+    } else {
+      empty.textContent = state.online || hasRemotes ? "暂无会话（点 新建 或 接入已有）" : "后台服务未启动";
+    }
     listEl.appendChild(empty);
   } else if (hasRemotes && state.activeHostFilter === "all") {
     for (const hg of groupTreeByHost(tree, state.hosts)) {
