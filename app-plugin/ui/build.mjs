@@ -371,6 +371,13 @@ const html = `<!DOCTYPE html>
     .left-pane {
       overflow-y: auto;
     }
+    .pane-resizer {
+      display: none;
+    }
+    body.is-resizing-pane {
+      cursor: col-resize;
+      user-select: none;
+    }
     .right-pane {
       border-top: 1px solid var(--border-subtle);
       flex: 1;
@@ -388,11 +395,51 @@ const html = `<!DOCTYPE html>
         align-items: stretch;
       }
       .left-pane {
-        width: 248px;
+        flex: 0 0 var(--left-pane-width, 248px);
+        min-inline-size: 180px;
+        max-inline-size: min(560px, 70%);
         max-height: none;
-        flex-shrink: 0;
-        border-right: 1px solid var(--border-subtle);
         overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      .pane-resizer {
+        display: block;
+        position: relative;
+        flex: 0 0 1px;
+        background: var(--border-subtle);
+        cursor: col-resize;
+        touch-action: pan-y;
+        user-select: none;
+        z-index: 4;
+      }
+      .pane-resizer::after {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        inset-inline: -5px;
+      }
+      .pane-resizer::before {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        inset-inline: -1px;
+        background: transparent;
+        transition: background 0.12s ease;
+        pointer-events: none;
+      }
+      .pane-resizer:hover::before,
+      .pane-resizer.is-dragging::before,
+      .pane-resizer:focus-visible::before {
+        background: var(--accent);
+      }
+      .pane-resizer:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      @media (pointer: coarse) {
+        .pane-resizer::after {
+          inset-inline: -12px;
+        }
       }
       .right-pane {
         flex: 1;
@@ -1462,7 +1509,7 @@ const html = `<!DOCTYPE html>
     </div>
 
     <div id="workspace" class="workspace">
-      <div class="left-pane scroller">
+      <div id="left-pane" class="left-pane scroller">
         <section id="pending-section" hidden>
           <div class="section-head"><span class="section-title">待确认</span></div>
           <div id="pending-list" class="session-list"></div>
@@ -1476,6 +1523,19 @@ const html = `<!DOCTYPE html>
           <div id="session-list" class="session-tree"></div>
         </section>
       </div>
+
+      <div
+        id="pane-resizer"
+        class="pane-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整会话列表宽度"
+        aria-controls="left-pane"
+        aria-valuemin="180"
+        aria-valuemax="560"
+        aria-valuenow="248"
+        tabindex="0"
+      ></div>
 
       <div class="right-pane">
         <div id="dir-picker" class="dir-picker" hidden>

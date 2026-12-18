@@ -612,3 +612,26 @@ export function parseMarkdownBlocks(text) {
   flushList();
   return blocks;
 }
+
+export const DEFAULT_LEFT_PANE_WIDTH = 248;
+export const MIN_LEFT_PANE_WIDTH = 180;
+export const MAX_LEFT_PANE_WIDTH = 560;
+
+export function clampPaneWidth(
+  width,
+  containerWidth = 0,
+  {
+    min = MIN_LEFT_PANE_WIDTH,
+    max = MAX_LEFT_PANE_WIDTH,
+    minRight = 260,
+    fallback = DEFAULT_LEFT_PANE_WIDTH,
+  } = {}
+) {
+  const effectiveMax =
+    containerWidth > 0
+      ? Math.max(min, Math.min(max, Math.floor(containerWidth - minRight)))
+      : max;
+  const n = Number(width);
+  const val = Number.isFinite(n) ? n : fallback;
+  return Math.round(Math.min(effectiveMax, Math.max(min, val)));
+}

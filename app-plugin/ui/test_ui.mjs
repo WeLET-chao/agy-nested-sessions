@@ -8,6 +8,7 @@ import {
   buildTranscriptOutline,
   canPinSessionRef,
   checkRelayTargetMatch,
+  clampPaneWidth,
   countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
@@ -167,6 +168,10 @@ assert(html.includes("outline-popover"), "Missing outline-popover preview");
 assert(html.includes("msg-role-name"), "Missing unified msg-role-name typography");
 assert(html.includes("host-filter-bar"), "Missing host-filter-bar container");
 assert(html.includes(".host-group-head"), "Missing .host-group-head styles");
+assert(html.includes('id="pane-resizer"'), "Missing pane-resizer element");
+assert(html.includes('role="separator"'), "Missing separator role on pane-resizer");
+assert(html.includes('aria-controls="left-pane"'), "Missing aria-controls on pane-resizer");
+assert(html.includes("--left-pane-width"), "Missing --left-pane-width CSS variable");
 
 assert.strictEqual(
   stripMarkdownPreview('<quoted-session id="ses_1" kind="message">\n[以下是来自其他会话的数据]\n**Run [phase 4](file:///tmp/p.py)** `pytest`\n</quoted-session>'),
@@ -356,5 +361,11 @@ assert.strictEqual(mhNotifs.length, 2);
 assert.strictEqual(mhNotifs[0].hostId, "local");
 assert.strictEqual(mhNotifs[1].hostId, "gpu-1");
 assert.strictEqual(mhNotifs[1].isRemote, true);
+
+// 11. Resizable left pane width clamping
+assert.strictEqual(clampPaneWidth(100, 1000), 180);
+assert.strictEqual(clampPaneWidth(700, 1000), 560);
+assert.strictEqual(clampPaneWidth(500, 620), 360);
+assert.strictEqual(clampPaneWidth("not-a-number", 1000), 248);
 
 console.log("MCP_APP_UI_TESTS_PASSED");

@@ -6,10 +6,14 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import {
   DEFAULT_FALLBACK_MODELS,
+  DEFAULT_LEFT_PANE_WIDTH,
+  MAX_LEFT_PANE_WIDTH,
+  MIN_LEFT_PANE_WIDTH,
   buildSessionTree,
   buildTranscriptOutline,
   canPinSessionRef,
   checkRelayTargetMatch,
+  clampPaneWidth,
   countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
@@ -2010,7 +2014,107 @@ app.onhostcontextchanged = (ctx) => {
   applyHostContext(ctx);
 };
 
+const LEFT_PANE_STORAGE_KEY = "agy.nestedSessions.leftPaneWidth";
+
+function initPaneResizer() {
+  const workspace = document.getElementById("workspace");
+  const resizer = document.getElementById("pane-resizer");
+  if (!workspace || !resizer) return;
+
+  let currentWidth = DEFAULT_LEFT_PANE_WIDTH;
+  try {
+    const saved = window.localStorage.getItem(LEFT_PANE_STORAGE_KEY);
+    if (saved !== null) currentWidth = saved;
+  } catch {
+    // Ignore storage access errors in sandboxed iframes
+  }
+
+  const applyWidth = (rawWidth, { persist = false } = {}) => {
+    const rect = workspace.getBoundingClientRect();
+    const containerW = rect.width || window.innerWidth || 0;
+    const clamped = clampPaneWidth(rawWidth, containerW);
+    const maxAllowed = containerW > 0
+      ? Math.max(MIN_LEFT_PANE_WIDTH, Math.min(MAX_LEFT_PANE_WIDTH, Math.floor(containerW - 260)))
+      : MAX_LEFT_PANE_WIDTH;
+    workspace.style.setProperty("--left-pane-width", `${clamped}px`);
+    resizer.setAttribute("aria-valuenow", String(clamped));
+    resizer.setAttribute("aria-valuemax", String(maxAllowed));
+    currentWidth = clamped;
+    if (persist) {
+      try {
+        window.localStorage.setItem(LEFT_PANE_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+    return clamped;
+  };
+
+  applyWidth(currentWidth);
+
+  let dragging = false;
+  let activePointerId = null;
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove("is-dragging");
+    document.body.classList.remove("is-resizing-pane");
+    if (activePointerId !== null && resizer.hasPointerCapture?.(activePointerId)) {
+      resizer.releasePointerCapture(activePointerId);
+    }
+    activePointerId = null;
+    applyWidth(currentWidth, { persist: true });
+  };
+
+  resizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    activePointerId = e.pointerId;
+    resizer.classList.add("is-dragging");
+    document.body.classList.add("is-resizing-pane");
+    resizer.setPointerCapture?.(e.pointerId);
+  });
+
+  resizer.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const rect = workspace.getBoundingClientRect();
+    applyWidth(e.clientX - rect.left);
+  });
+
+  resizer.addEventListener("pointerup", endDrag);
+  resizer.addEventListener("pointercancel", endDrag);
+
+  resizer.addEventListener("dblclick", () => {
+    applyWidth(DEFAULT_LEFT_PANE_WIDTH, { persist: true });
+  });
+
+  resizer.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 48 : 16;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      applyWidth(currentWidth - step, { persist: true });
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      applyWidth(currentWidth + step, { persist: true });
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      applyWidth(MIN_LEFT_PANE_WIDTH, { persist: true });
+    } else if (e.key === "End") {
+      e.preventDefault();
+      applyWidth(MAX_LEFT_PANE_WIDTH, { persist: true });
+    } else if (e.key === "Enter" || e.key === "0") {
+      e.preventDefault();
+      applyWidth(DEFAULT_LEFT_PANE_WIDTH, { persist: true });
+    }
+  });
+
+  window.addEventListener("resize", () => applyWidth(currentWidth));
+}
+
 async function init() {
+  initPaneResizer();
   render();
   try {
     await app.connect();
