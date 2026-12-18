@@ -487,6 +487,22 @@ const html = `<!DOCTYPE html>
       color: var(--fg-secondary);
       cursor: pointer;
     }
+    .section-head-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .section-icon-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: var(--radius-sm);
+      color: var(--fg-muted);
+    }
+    .section-icon-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--fg-primary);
+    }
     .card {
       background: var(--bg-secondary);
       border-radius: var(--radius-md);
@@ -662,6 +678,45 @@ const html = `<!DOCTYPE html>
       flex-direction: column;
       gap: 2px;
       margin-top: 2px;
+    }
+    .session-children[hidden] { display: none; }
+    .session-row.is-archived { opacity: 0.62; }
+    .row-collapse-btn {
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      margin-left: -4px;
+      flex-shrink: 0;
+      border-radius: 4px;
+      color: var(--fg-muted);
+    }
+    .row-collapse-btn:hover:not(:disabled) {
+      background: var(--bg-tertiary);
+      color: var(--fg-primary);
+    }
+    .row-collapse-btn .ico-chevron {
+      transition: transform 0.14s ease;
+    }
+    .row-collapse-btn[aria-expanded="true"] .ico-chevron {
+      transform: rotate(90deg);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .row-collapse-btn .ico-chevron {
+        transition: none;
+      }
+    }
+    .collapse-count {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      background: var(--bg-secondary);
+      color: var(--fg-secondary);
+      flex-shrink: 0;
     }
     .source-list {
       display: flex;
@@ -853,6 +908,40 @@ const html = `<!DOCTYPE html>
       background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent);
       font-weight: 500;
+    }
+    .row-archive-btn {
+      height: 22px;
+      min-inline-size: 22px;
+      padding: 0 4px;
+      border-radius: 4px;
+      color: var(--fg-muted);
+      opacity: 0;
+      transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+    }
+    .session-row:hover .row-archive-btn,
+    .session-row:focus-within .row-archive-btn,
+    .session-row.selected .row-archive-btn,
+    .row-archive-btn.is-armed {
+      opacity: 1;
+    }
+    .row-archive-btn:hover:not(:disabled) {
+      background: var(--bg-tertiary);
+      color: var(--fg-primary);
+    }
+    .row-archive-btn.is-armed {
+      padding: 0 6px;
+      font-size: 11px;
+      font-weight: 500;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--error-text) 14%, transparent);
+      color: var(--error-text);
+    }
+    @media (pointer: coarse) {
+      .row-collapse-btn,
+      .row-archive-btn {
+        min-inline-size: 28px;
+        min-block-size: 28px;
+      }
     }
     .state-pill.is-running { color: var(--success); }
     .state-pill.is-proposed { color: var(--warning); }
@@ -1518,7 +1607,10 @@ const html = `<!DOCTYPE html>
         <section>
           <div class="section-head">
             <span class="section-title">会话</span>
-            <label class="toggle-label"><input type="checkbox" id="show-archived-cb" />已归档</label>
+            <div class="section-head-actions">
+              <button type="button" id="toggle-collapse-all-btn" class="section-icon-btn" aria-label="全部折叠" title="全部折叠" hidden></button>
+              <label class="toggle-label"><input type="checkbox" id="show-archived-cb" />已归档</label>
+            </div>
           </div>
           <div id="session-list" class="session-tree"></div>
         </section>

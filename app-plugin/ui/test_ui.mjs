@@ -4,6 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import {
   DEFAULT_FALLBACK_MODELS,
+  areAllRootsCollapsed,
   buildSessionTree,
   buildTranscriptOutline,
   canPinSessionRef,
@@ -23,15 +24,19 @@ import {
   formatSessionRefContext,
   formatSessionState,
   formatShortPath,
+  getArchiveTargets,
+  getCollapsibleRootKeys,
   getSurfaceCapabilities,
   groupModels,
   groupNotificationsByParent,
   groupTreeByHost,
   isExternalRoot,
   isPlaceholderExternalTitle,
+  needsArchiveConfirm,
   parseInlineTokens,
   parseMarkdownBlocks,
   parseSessionLinks,
+  sessionKey,
   stripMarkdownPreview,
   unwrapQuotedMessage,
 } from "./src/helpers.js";
@@ -172,6 +177,10 @@ assert(html.includes('id="pane-resizer"'), "Missing pane-resizer element");
 assert(html.includes('role="separator"'), "Missing separator role on pane-resizer");
 assert(html.includes('aria-controls="left-pane"'), "Missing aria-controls on pane-resizer");
 assert(html.includes("--left-pane-width"), "Missing --left-pane-width CSS variable");
+assert(html.includes('id="toggle-collapse-all-btn"'), "Missing toggle-collapse-all-btn");
+assert(html.includes("row-collapse-btn"), "Missing row-collapse-btn");
+assert(html.includes("row-archive-btn"), "Missing row-archive-btn");
+assert(html.includes("aria-expanded"), "Missing aria-expanded support");
 
 assert.strictEqual(
   stripMarkdownPreview('<quoted-session id="ses_1" kind="message">\n[以下是来自其他会话的数据]\n**Run [phase 4](file:///tmp/p.py)** `pytest`\n</quoted-session>'),
@@ -367,5 +376,33 @@ assert.strictEqual(clampPaneWidth(100, 1000), 180);
 assert.strictEqual(clampPaneWidth(700, 1000), 560);
 assert.strictEqual(clampPaneWidth(500, 620), 360);
 assert.strictEqual(clampPaneWidth("not-a-number", 1000), 248);
+
+// 12. Tree collapse & quick archive target helpers
+assert.strictEqual(sessionKey({ id: "ses_1", host_id: "gpu-1" }), "gpu-1:ses_1");
+const colTree = [
+  { id: "r1", host_id: "local", children: [{ id: "c1", host_id: "local", state: "idle" }] },
+  { id: "r2", host_id: "local", children: [] },
+  { id: "r3", host_id: "gpu-1", children: [{ id: "c2", host_id: "gpu-1", state: "running" }] },
+];
+assert.deepStrictEqual(getCollapsibleRootKeys(colTree), ["local:r1", "gpu-1:r3"]);
+assert.strictEqual(areAllRootsCollapsed(colTree, new Set(["local:r1"])), false);
+assert.strictEqual(areAllRootsCollapsed(colTree, new Set(["local:r1", "gpu-1:r3"])), true);
+assert.strictEqual(areAllRootsCollapsed([], new Set()), false);
+
+const archSessions = [
+  { id: "r1", host_id: "local", parent_id: null, state: "idle" },
+  { id: "c1", host_id: "local", parent_id: "r1", state: "idle" },
+  { id: "c2", host_id: "local", parent_id: "r1", state: "archived" },
+  { id: "c3", host_id: "gpu-1", parent_id: "r1", state: "running" },
+  { id: "r_solo", host_id: "local", parent_id: null, state: "idle" },
+];
+const rootTargets = getArchiveTargets(archSessions[0], archSessions);
+assert.deepStrictEqual(rootTargets.map((t) => t.id), ["c1", "r1"]);
+assert.strictEqual(needsArchiveConfirm(archSessions[0], rootTargets), true);
+assert.strictEqual(needsArchiveConfirm(archSessions[1], getArchiveTargets(archSessions[1], archSessions)), false);
+assert.strictEqual(needsArchiveConfirm(archSessions[3], getArchiveTargets(archSessions[3], archSessions)), true);
+assert.strictEqual(needsArchiveConfirm(archSessions[2], getArchiveTargets(archSessions[2], archSessions)), false);
+assert.deepStrictEqual(getArchiveTargets(archSessions[4], archSessions).map((t) => t.id), ["r_solo"]);
+assert.strictEqual(needsArchiveConfirm(archSessions[4], getArchiveTargets(archSessions[4], archSessions)), false);
 
 console.log("MCP_APP_UI_TESTS_PASSED");

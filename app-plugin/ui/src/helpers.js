@@ -635,3 +635,41 @@ export function clampPaneWidth(
   const val = Number.isFinite(n) ? n : fallback;
   return Math.round(Math.min(effectiveMax, Math.max(min, val)));
 }
+
+export function sessionKey(s) {
+  return `${(s && s.host_id) || "local"}:${s ? s.id : ""}`;
+}
+
+export function getCollapsibleRootKeys(tree) {
+  const roots = Array.isArray(tree) ? tree : [];
+  return roots
+    .filter((r) => r && Array.isArray(r.children) && r.children.length > 0)
+    .map(sessionKey);
+}
+
+export function areAllRootsCollapsed(tree, collapsedSet) {
+  const keys = getCollapsibleRootKeys(tree);
+  if (keys.length === 0) return false;
+  return keys.every((k) => Boolean(collapsedSet && collapsedSet.has(k)));
+}
+
+export function getArchiveTargets(session, allSessions) {
+  if (!session) return [];
+  if (session.state === "archived" || session.parent_id) return [session];
+  const hostId = session.host_id || "local";
+  const children = (Array.isArray(allSessions) ? allSessions : []).filter(
+    (s) =>
+      s &&
+      s.parent_id === session.id &&
+      (s.host_id || "local") === hostId &&
+      s.state !== "archived"
+  );
+  return [...children, session];
+}
+
+export function needsArchiveConfirm(session, targets) {
+  if (!session || session.state === "archived") return false;
+  const list = Array.isArray(targets) ? targets : [];
+  if (list.length > 1) return true;
+  return list.some((t) => t && (t.state === "running" || t.state === "starting"));
+}

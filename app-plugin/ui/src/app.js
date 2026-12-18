@@ -9,6 +9,7 @@ import {
   DEFAULT_LEFT_PANE_WIDTH,
   MAX_LEFT_PANE_WIDTH,
   MIN_LEFT_PANE_WIDTH,
+  areAllRootsCollapsed,
   buildSessionTree,
   buildTranscriptOutline,
   canPinSessionRef,
@@ -26,17 +27,45 @@ import {
   formatSessionRefContext,
   formatSessionState,
   formatShortPath,
+  getArchiveTargets,
+  getCollapsibleRootKeys,
   getSurfaceCapabilities,
   groupModels,
   groupNotificationsByParent,
   groupTreeByHost,
   isExternalRoot,
   isPlaceholderExternalTitle,
+  needsArchiveConfirm,
   parseInlineTokens,
   parseMarkdownBlocks,
   parseSessionLinks,
+  sessionKey,
   unwrapQuotedMessage,
 } from "./helpers.js";
+
+const COLLAPSED_ROOTS_STORAGE_KEY = "agy.nestedSessions.collapsedRoots";
+
+function loadCollapsedRootKeys() {
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_ROOTS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x) => typeof x === "string" && x)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsedRootKeys() {
+  try {
+    window.localStorage.setItem(
+      COLLAPSED_ROOTS_STORAGE_KEY,
+      JSON.stringify(Array.from(state.collapsedRootKeys))
+    );
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 const app = new App({ name: "Nested Sessions", version: "0.1.0" }, {});
 const actionQueue = createActionQueue();
@@ -77,6 +106,8 @@ const state = {
   worktreeStatusText: null,
   activeConversationId: "",
   confirmRelayParentId: null,
+  confirmArchiveKey: null,
+  collapsedRootKeys: loadCollapsedRootKeys(),
   pinnedRefSessionId: null,
   lastTranscriptKey: "",
   activeOutlineAnchor: "",
@@ -246,6 +277,7 @@ function selectSession(sessionId, hostId = null) {
   state.selectedHostId = hostId || (matched && matched.host_id) || "local";
   state.rightMode = "detail";
   state.dirPickerOpen = false;
+  state.confirmArchiveKey = null;
   state.worktreeStatusText = null;
   state.lastTranscriptKey = "";
   state.activeOutlineAnchor = "";
@@ -426,6 +458,35 @@ function createSvgIcon(kind) {
     const p2 = document.createElementNS(ns, "path");
     p2.setAttribute("d", "M2.5 8L8 11l5.5-3M2.5 10.8L8 13.8l5.5-3");
     svg.append(p1, p2);
+  } else if (kind === "chevron-right") {
+    svg.setAttribute("class", "ico-sm ico-chevron");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M6 3.5L10.5 8 6 12.5");
+    svg.appendChild(path);
+  } else if (kind === "archive") {
+    svg.setAttribute("class", "ico-sm");
+    const p1 = document.createElementNS(ns, "path");
+    p1.setAttribute("d", "M2.2 3.2h11.6v2.6H2.2zM3.2 5.8v6.5a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8");
+    const p2 = document.createElementNS(ns, "path");
+    p2.setAttribute("d", "M6.2 8.5h3.6");
+    svg.append(p1, p2);
+  } else if (kind === "restore") {
+    svg.setAttribute("class", "ico-sm");
+    const p1 = document.createElementNS(ns, "path");
+    p1.setAttribute("d", "M3.2 6.5A5 5 0 1 1 4.4 11.4");
+    const p2 = document.createElementNS(ns, "path");
+    p2.setAttribute("d", "M2.5 3.8v3h3");
+    svg.append(p1, p2);
+  } else if (kind === "collapse-all") {
+    svg.setAttribute("class", "ico-sm");
+    const p1 = document.createElementNS(ns, "path");
+    p1.setAttribute("d", "M4.5 3.5L8 7l3.5-3.5M4.5 12.5L8 9l3.5 3.5");
+    svg.appendChild(p1);
+  } else if (kind === "expand-all") {
+    svg.setAttribute("class", "ico-sm");
+    const p1 = document.createElementNS(ns, "path");
+    p1.setAttribute("d", "M4.5 6.5L8 3l3.5 3.5M4.5 9.5L8 13l3.5-3.5");
+    svg.appendChild(p1);
   }
   return svg;
 }
@@ -864,7 +925,7 @@ function renderPending() {
   }
 }
 
-function makeSessionRow(s, isChild) {
+function makeSessionRow(s, isChild, opts = {}) {
   const ext = isExternalRoot(s);
   const displayTitle = resolveDisplayTitle(s);
   const rowHost = s.host_id || "local";
@@ -875,6 +936,7 @@ function makeSessionRow(s, isChild) {
   btn.className =
     "session-row" +
     (isChild ? " is-child" : "") +
+    (s.state === "archived" ? " is-archived" : "") +
     (isSelected ? " selected" : "");
   btn.title = `${displayTitle} (#${s.id})${s.is_remote ? ` [${s.host_label || rowHost}]` : ""}${s.cwd ? `\n${s.cwd}` : ""}`;
   btn.addEventListener("click", () => selectSession(s.id, rowHost));
@@ -890,7 +952,22 @@ function makeSessionRow(s, isChild) {
   top.className = "row-top";
   const titleWrap = document.createElement("span");
   titleWrap.className = "row-title-wrap";
-  if (!isChild) {
+  if (!isChild && opts.childCount > 0) {
+    const colBtn = document.createElement("button");
+    colBtn.type = "button";
+    colBtn.className = "row-collapse-btn";
+    colBtn.setAttribute("aria-expanded", String(!opts.isCollapsed));
+    if (opts.childrenId) colBtn.setAttribute("aria-controls", opts.childrenId);
+    const colLabel = opts.isCollapsed ? "展开子会话" : "折叠子会话";
+    colBtn.setAttribute("aria-label", colLabel);
+    colBtn.title = colLabel;
+    colBtn.appendChild(createSvgIcon("chevron-right"));
+    colBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      opts.onToggleCollapse?.();
+    });
+    titleWrap.appendChild(colBtn);
+  } else if (!isChild) {
     titleWrap.appendChild(createSvgIcon(ext ? "chat" : "layers"));
   }
   const title = document.createElement("span");
@@ -900,6 +977,19 @@ function makeSessionRow(s, isChild) {
 
   const rightWrap = document.createElement("span");
   rightWrap.className = "row-right";
+
+  if (!isChild && opts.isCollapsed && opts.childCount > 0) {
+    const countChip = document.createElement("span");
+    countChip.className = "collapse-count";
+    countChip.title = `已折叠 ${opts.childCount} 个子会话`;
+    if (opts.hasRunningChild) {
+      const rDot = document.createElement("span");
+      rDot.className = "state-dot is-running";
+      countChip.appendChild(rDot);
+    }
+    countChip.appendChild(document.createTextNode(`${opts.childCount}`));
+    rightWrap.appendChild(countChip);
+  }
 
   if (canPinSessionRef(s, state.caps)) {
     const isPinned = state.pinnedRefSessionId === s.id;
@@ -913,6 +1003,56 @@ function makeSessionRow(s, isChild) {
       togglePinSessionRef(s);
     });
     rightWrap.appendChild(pinBtn);
+  }
+
+  if (isHostOnline(rowHost)) {
+    const key = sessionKey(s);
+    const isArchived = s.state === "archived";
+    const targets = getArchiveTargets(s, state.sessions);
+    const needsConfirm = needsArchiveConfirm(s, targets);
+    const isArmed = !isArchived && state.confirmArchiveKey === key;
+    const archBtn = document.createElement("button");
+    archBtn.type = "button";
+    archBtn.className = isArmed ? "row-archive-btn is-armed" : "row-archive-btn";
+    if (isArchived) {
+      archBtn.setAttribute("aria-label", "恢复会话");
+      archBtn.title = "恢复会话";
+      archBtn.appendChild(createSvgIcon("restore"));
+    } else if (isArmed) {
+      const label = targets.length > 1 ? `归档(+${targets.length - 1})` : "确认归档";
+      archBtn.textContent = label;
+      archBtn.setAttribute("aria-label", label);
+      archBtn.title = targets.length > 1
+        ? `再次点击将归档根会话及其 ${targets.length - 1} 个子会话`
+        : "再次点击将停止运行中的会话并归档";
+    } else {
+      const titleText = targets.length > 1 ? `归档及 ${targets.length - 1} 个子会话` : "归档";
+      archBtn.setAttribute("aria-label", "归档会话");
+      archBtn.title = titleText;
+      archBtn.appendChild(createSvgIcon("archive"));
+    }
+    archBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!isArchived && needsConfirm && !isArmed) {
+        state.confirmArchiveKey = key;
+        render();
+        return;
+      }
+      state.confirmArchiveKey = null;
+      void enqueueAction(async () => {
+        let lastSnap = null;
+        for (const t of targets) {
+          const snap = await callAppTool("app_archive_session", {
+            session_id: t.id,
+            host_id: t.host_id || "local",
+            archived: !isArchived,
+          });
+          if (snap) lastSnap = snap;
+        }
+        if (lastSnap) applySnapshot(lastSnap);
+      });
+    });
+    rightWrap.appendChild(archBtn);
   }
 
   const stateEl = document.createElement("span");
@@ -1343,13 +1483,52 @@ function render() {
   listEl.textContent = "";
   const scopedSessions = filterByHost(state.sessions, state.activeHostFilter);
   const tree = buildSessionTree(scopedSessions, state.showArchived);
+
+  const collapseAllBtn = document.getElementById("toggle-collapse-all-btn");
+  if (collapseAllBtn) {
+    const collapsibleKeys = getCollapsibleRootKeys(tree);
+    collapseAllBtn.hidden = collapsibleKeys.length === 0;
+    if (!collapseAllBtn.hidden) {
+      const allCollapsed = areAllRootsCollapsed(tree, state.collapsedRootKeys);
+      const label = allCollapsed ? "全部展开" : "全部折叠";
+      collapseAllBtn.setAttribute("aria-label", label);
+      collapseAllBtn.title = label;
+      collapseAllBtn.textContent = "";
+      collapseAllBtn.appendChild(createSvgIcon(allCollapsed ? "expand-all" : "collapse-all"));
+    }
+  }
+
   const renderRootGroup = (root) => {
     const grp = document.createElement("div");
     grp.className = "session-group";
-    grp.appendChild(makeSessionRow(root, false));
-    if (root.children.length > 0) {
+    const rKey = sessionKey(root);
+    const hasKids = root.children.length > 0;
+    const isCollapsed = hasKids && state.collapsedRootKeys.has(rKey);
+    const hasRunningChild = root.children.some((k) => k.state === "running");
+    const childrenId = `kids-${rKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+    grp.appendChild(
+      makeSessionRow(root, false, {
+        childCount: root.children.length,
+        isCollapsed,
+        hasRunningChild,
+        childrenId,
+        onToggleCollapse: () => {
+          if (state.collapsedRootKeys.has(rKey)) {
+            state.collapsedRootKeys.delete(rKey);
+          } else {
+            state.collapsedRootKeys.add(rKey);
+          }
+          saveCollapsedRootKeys();
+          render();
+        },
+      })
+    );
+    if (hasKids) {
       const kidsWrap = document.createElement("div");
+      kidsWrap.id = childrenId;
       kidsWrap.className = "session-children";
+      kidsWrap.hidden = isCollapsed;
       for (const kid of root.children) {
         kidsWrap.appendChild(makeSessionRow(kid, true));
       }
@@ -1597,8 +1776,26 @@ document.getElementById("error-close-btn").addEventListener("click", () => {
 
 document.getElementById("show-archived-cb").addEventListener("change", (e) => {
   state.showArchived = Boolean(e.target.checked);
+  state.confirmArchiveKey = null;
   render();
 });
+
+const toggleCollapseAllBtn = document.getElementById("toggle-collapse-all-btn");
+if (toggleCollapseAllBtn) {
+  toggleCollapseAllBtn.addEventListener("click", () => {
+    const scopedSessions = filterByHost(state.sessions, state.activeHostFilter);
+    const tree = buildSessionTree(scopedSessions, state.showArchived);
+    const keys = getCollapsibleRootKeys(tree);
+    if (keys.length === 0) return;
+    const allCollapsed = areAllRootsCollapsed(tree, state.collapsedRootKeys);
+    for (const k of keys) {
+      if (allCollapsed) state.collapsedRootKeys.delete(k);
+      else state.collapsedRootKeys.add(k);
+    }
+    saveCollapsedRootKeys();
+    render();
+  });
+}
 
 document.getElementById("refresh-btn").addEventListener("click", () => {
   void refreshAll();
