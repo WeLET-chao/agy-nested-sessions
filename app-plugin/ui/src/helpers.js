@@ -59,20 +59,22 @@ export function filterSessionsForTree(sessions, showArchived = false) {
 
 export function buildSessionTree(sessions, showArchived = false) {
   const list = filterSessionsForTree(sessions, showArchived);
-  const byId = new Map();
+  const keyOf = (s) => `${s.host_id || "local"}:${s.id}`;
+  const byKey = new Map();
   for (const s of list) {
-    byId.set(s.id, s);
+    byKey.set(keyOf(s), s);
   }
   const roots = [];
   const childrenByParent = new Map();
   for (const s of list) {
-    if (!s.parent_id || !byId.has(s.parent_id)) {
+    const pKey = s.parent_id ? `${s.host_id || "local"}:${s.parent_id}` : "";
+    if (!s.parent_id || !byKey.has(pKey)) {
       roots.push(s);
     } else {
-      if (!childrenByParent.has(s.parent_id)) {
-        childrenByParent.set(s.parent_id, []);
+      if (!childrenByParent.has(pKey)) {
+        childrenByParent.set(pKey, []);
       }
-      childrenByParent.get(s.parent_id).push(s);
+      childrenByParent.get(pKey).push(s);
     }
   }
   roots.sort((a, b) => {
@@ -80,12 +82,43 @@ export function buildSessionTree(sessions, showArchived = false) {
     return dt !== 0 ? dt : String(b.id).localeCompare(String(a.id));
   });
   return roots.map((r) => {
-    const kids = (childrenByParent.get(r.id) || []).slice().sort((a, b) => {
+    const kids = (childrenByParent.get(keyOf(r)) || []).slice().sort((a, b) => {
       const dt = Number(a.created_at || 0) - Number(b.created_at || 0);
       return dt !== 0 ? dt : String(a.id).localeCompare(String(b.id));
     });
     return { ...r, children: kids };
   });
+}
+
+export function filterByHost(items, hostFilter = "all") {
+  const list = Array.isArray(items) ? items : [];
+  if (!hostFilter || hostFilter === "all") return list;
+  return list.filter((item) => item && (item.host_id || "local") === hostFilter);
+}
+
+export function groupTreeByHost(tree, hosts) {
+  const roots = Array.isArray(tree) ? tree : [];
+  const hostList = Array.isArray(hosts) && hosts.length > 0 ? hosts : [{ id: "local", label: "本机", is_remote: false }];
+  const byHost = new Map();
+  for (const r of roots) {
+    const hid = r.host_id || "local";
+    if (!byHost.has(hid)) byHost.set(hid, []);
+    byHost.get(hid).push(r);
+  }
+  const out = [];
+  const seen = new Set();
+  for (const h of hostList) {
+    const items = byHost.get(h.id) || [];
+    if (items.length === 0) continue;
+    seen.add(h.id);
+    out.push({ host: h, roots: items });
+  }
+  for (const [hid, items] of byHost.entries()) {
+    if (!seen.has(hid)) {
+      out.push({ host: { id: hid, label: items[0].host_label || hid, is_remote: hid !== "local" }, roots: items });
+    }
+  }
+  return out;
 }
 
 export function filterNativeConversations(items, projectId = "", query = "") {
@@ -212,6 +245,7 @@ export function countActiveHostSessions(sessions) {
 
 export function canPinSessionRef(session, caps) {
   if (!caps || !caps.canUpdateContext || !session) return false;
+  if (session.is_remote) return false;
   if (isExternalRoot(session) && !session.parent_id) return false;
   return true;
 }
@@ -326,22 +360,31 @@ export function groupNotificationsByParent(notifications, sessionsById, resolveT
   const groups = new Map();
   for (const n of Array.isArray(notifications) ? notifications : []) {
     if (!n || !n.parent_id) continue;
-    if (!groups.has(n.parent_id)) {
-      const parentSession = sessionsById && sessionsById.get ? sessionsById.get(n.parent_id) || null : null;
+    const hostId = n.host_id || "local";
+    const groupKey = `${hostId}:${n.parent_id}`;
+    if (!groups.has(groupKey)) {
+      const parentSession =
+        sessionsById && sessionsById.get
+          ? sessionsById.get(groupKey) || sessionsById.get(n.parent_id) || null
+          : null;
       const resolved = parentSession
         ? resolveTitleFn
           ? resolveTitleFn(parentSession)
           : parentSession.title
         : n.parent_id;
-      groups.set(n.parent_id, {
+      const isRemote = Boolean(n.is_remote || (parentSession && parentSession.is_remote) || hostId !== "local");
+      groups.set(groupKey, {
         parentId: n.parent_id,
+        hostId,
+        hostLabel: n.host_label || (parentSession && parentSession.host_label) || (isRemote ? hostId : "本机"),
+        isRemote,
         parentSession,
         parentTitle: resolved || n.parent_id,
         parentConvId: extractExternalConvId(parentSession),
         items: [],
       });
     }
-    groups.get(n.parent_id).items.push(n);
+    groups.get(groupKey).items.push(n);
   }
   return Array.from(groups.values());
 }

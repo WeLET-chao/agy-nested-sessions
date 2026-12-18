@@ -237,6 +237,96 @@ def try_get_snapshot(state_dir: str) -> dict[str, Any]:
         }
 
 
+def try_get_aggregated_snapshot(state_dir: str) -> dict[str, Any]:
+    """Merge local snapshot with any configured remote SessionHost snapshots over SSH."""
+    local_snap = try_get_snapshot(state_dir)
+    hosts: list[dict[str, Any]] = [
+        {
+            "id": "local",
+            "label": "本机",
+            "online": bool(local_snap.get("online")),
+            "host": local_snap.get("host"),
+            "is_remote": False,
+            "error": local_snap.get("error"),
+        }
+    ]
+    merged_sessions = [
+        {**s, "host_id": "local", "host_label": "本机", "is_remote": False}
+        for s in (local_snap.get("sessions") or [])
+    ]
+    merged_perms = [
+        {**p, "host_id": "local", "host_label": "本机", "is_remote": False}
+        for p in (local_snap.get("pending_permissions") or [])
+    ]
+    merged_notifs = [
+        {**n, "host_id": "local", "host_label": "本机", "is_remote": False}
+        for n in (local_snap.get("pending_notifications") or [])
+    ]
+
+    try:
+        from agy_sessions.remote_bridge import fetch_remote_snapshots, load_remotes
+
+        remotes = load_remotes(state_dir)
+        remote_snaps = fetch_remote_snapshots(remotes)
+    except Exception:
+        remote_snaps = []
+
+    for rs in remote_snaps:
+        rid = str(rs.get("id") or "")
+        label = str(rs.get("label") or rid)
+        hosts.append(
+            {
+                "id": rid,
+                "label": label,
+                "online": bool(rs.get("online")),
+                "host": rs.get("host"),
+                "is_remote": True,
+                "error": rs.get("error"),
+            }
+        )
+        for s in rs.get("sessions") or []:
+            merged_sessions.append({**s, "host_id": rid, "host_label": label, "is_remote": True})
+        for p in rs.get("pending_permissions") or []:
+            merged_perms.append({**p, "host_id": rid, "host_label": label, "is_remote": True})
+        for n in rs.get("pending_notifications") or []:
+            merged_notifs.append({**n, "host_id": rid, "host_label": label, "is_remote": True})
+
+    any_online = bool(local_snap.get("online")) or any(bool(h.get("online")) for h in hosts)
+    return {
+        **local_snap,
+        "sessions": merged_sessions,
+        "pending_permissions": merged_perms,
+        "pending_notifications": merged_notifs,
+        "hosts": hosts,
+        "any_online": any_online,
+    }
+
+
+def _post_target_host(
+    state_dir: str,
+    repo_path: str,
+    host_id: str | None,
+    endpoint: str,
+    body: dict[str, Any],
+    *,
+    auto_start_local: bool = False,
+    timeout: float = 15.0,
+) -> Any:
+    hid = str(host_id or "local").strip() or "local"
+    if hid == "local":
+        info = ensure_host_running(state_dir, repo_path) if auto_start_local else read_host_info(state_dir)
+        if not info:
+            raise RuntimeError("SessionHost offline")
+        return post_host(info, endpoint, body, timeout=timeout)
+
+    from agy_sessions.remote_bridge import load_remotes, post_remote_host
+
+    for remote in load_remotes(state_dir):
+        if remote["id"] == hid:
+            return post_remote_host(remote, endpoint, body, timeout=timeout)
+    raise RuntimeError(f"Unknown remote host: {hid}")
+
+
 def _count_active_host_sessions(sessions: list[dict[str, Any]]) -> int:
     cnt = 0
     for s in sessions:
@@ -532,6 +622,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "session_id": {"type": "string"},
+                    "host_id": {"type": "string", "description": "Target host id ('local' or remote id from remotes.json)."},
                     "before": {"type": "integer"},
                     "limit": {"type": "integer", "default": 80},
                 },
@@ -578,6 +669,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "session_id": {"type": "string"},
+                    "host_id": {"type": "string"},
                     "message": {"type": "string"},
                 },
                 "required": ["session_id", "message"],
@@ -592,6 +684,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "properties": {
                     "proposal_id": {"type": "string"},
                     "choice": {"type": "string", "enum": ["new", "here"]},
+                    "host_id": {"type": "string"},
                 },
                 "required": ["proposal_id", "choice"],
             },
@@ -604,6 +697,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "proposal_id": {"type": "string"},
+                    "host_id": {"type": "string"},
                 },
                 "required": ["proposal_id"],
             },
@@ -616,6 +710,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "session_id": {"type": "string"},
+                    "host_id": {"type": "string"},
                 },
                 "required": ["session_id"],
             },
@@ -629,6 +724,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "properties": {
                     "request_id": {"type": "string"},
                     "decision": {"type": "string", "enum": ["allow", "reject"]},
+                    "host_id": {"type": "string"},
                 },
                 "required": ["request_id", "decision"],
             },
@@ -642,6 +738,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "properties": {
                     "parent_id": {"type": "string"},
                     "notification_ids": {"type": "array", "items": {"type": "string"}},
+                    "host_id": {"type": "string"},
                 },
                 "required": ["parent_id"],
             },
@@ -762,6 +859,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "properties": {
                     "session_id": {"type": "string"},
                     "archived": {"type": "boolean", "default": True},
+                    "host_id": {"type": "string"},
                 },
                 "required": ["session_id"],
             },
@@ -774,6 +872,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "session_id": {"type": "string"},
+                    "host_id": {"type": "string"},
                 },
                 "required": ["session_id"],
             },
@@ -863,7 +962,7 @@ class AppMcpServer:
 
     def _handle_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "open_sessions_panel":
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             if args.get("session_id"):
                 snap["focus_session_id"] = str(args["session_id"])
             active_cid = str(
@@ -880,25 +979,35 @@ class AppMcpServer:
             return self._ok_result(summary, snap)
 
         if name == "app_get_snapshot":
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             return self._ok_result("snapshot", snap)
 
         if name == "app_start_host":
             ensure_host_running(self.state_dir, self.repo_path)
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             return self._ok_result("Host started", snap)
 
         if name == "app_restart_host":
             res = restart_host(self.state_dir, self.repo_path, force=bool(args.get("force")))
+            agg = try_get_aggregated_snapshot(self.state_dir)
+            merged = {
+                **agg,
+                "restarted": res.get("restarted"),
+                "blocked": res.get("blocked"),
+                "active_count": res.get("active_count"),
+                "old_pid": res.get("old_pid"),
+            }
             msg = "Host restarted" if res.get("restarted") else f"Restart blocked: {res.get('active_count', 0)} active"
-            return self._ok_result(msg, res)
+            return self._ok_result(msg, merged)
 
         if name == "app_get_transcript":
-            info = read_host_info(self.state_dir)
-            if not info:
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            if host_id == "local" and not read_host_info(self.state_dir):
                 return self._ok_result("Host offline", {"session": None, "events": [], "next_cursor": None})
-            res = post_host(
-                info,
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
                 "/user/transcript",
                 {
                     "session_id": args["session_id"],
@@ -925,57 +1034,91 @@ class AppMcpServer:
                 timeout=15.0,
             )
             save_ui_prefs(self.state_dir, last_cwd=cwd, last_model=model or "")
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             snap["focus_session_id"] = created["id"]
+            snap["focus_host_id"] = "local"
             return self._ok_result(json.dumps(created, ensure_ascii=False), snap)
 
         if name == "app_send_message":
-            info = ensure_host_running(self.state_dir, self.repo_path)
-            res = post_host(info, "/user/send", {"to": args["session_id"], "message": args["message"]}, timeout=15.0)
-            snap = try_get_snapshot(self.state_dir)
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
+                "/user/send",
+                {"to": args["session_id"], "message": args["message"]},
+                auto_start_local=True,
+                timeout=15.0,
+            )
+            snap = try_get_aggregated_snapshot(self.state_dir)
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_resolve_proposal":
-            info = ensure_host_running(self.state_dir, self.repo_path)
-            res = post_host(
-                info,
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
                 "/user/resolve_proposal",
                 {"proposal_id": args["proposal_id"], "choice": args["choice"]},
+                auto_start_local=True,
                 timeout=15.0,
             )
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             snap["focus_session_id"] = res["id"]
+            snap["focus_host_id"] = host_id
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_dismiss_proposal":
-            info = ensure_host_running(self.state_dir, self.repo_path)
-            res = post_host(info, "/user/dismiss", {"proposal_id": args["proposal_id"]}, timeout=15.0)
-            snap = try_get_snapshot(self.state_dir)
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
+                "/user/dismiss",
+                {"proposal_id": args["proposal_id"]},
+                auto_start_local=True,
+                timeout=15.0,
+            )
+            snap = try_get_aggregated_snapshot(self.state_dir)
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_cancel_session":
-            info = ensure_host_running(self.state_dir, self.repo_path)
-            res = post_host(info, "/user/cancel", {"session_id": args["session_id"]}, timeout=15.0)
-            snap = try_get_snapshot(self.state_dir)
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
+                "/user/cancel",
+                {"session_id": args["session_id"]},
+                auto_start_local=True,
+                timeout=15.0,
+            )
+            snap = try_get_aggregated_snapshot(self.state_dir)
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_resolve_permission":
-            info = ensure_host_running(self.state_dir, self.repo_path)
-            res = post_host(
-                info,
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
                 "/user/permission",
                 {"request_id": args["request_id"], "decision": args["decision"]},
+                auto_start_local=True,
                 timeout=15.0,
             )
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_ack_notifications":
-            info = read_host_info(self.state_dir)
-            if not info:
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            if host_id == "local" and not read_host_info(self.state_dir):
                 return self._ok_result("Host offline", {"acked": 0})
-            res = post_host(
-                info,
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
                 "/user/ack_notifications",
                 {
                     "parent_id": args["parent_id"],
@@ -1041,8 +1184,9 @@ class AppMcpServer:
                 timeout=15.0,
             )
             save_ui_prefs(self.state_dir, last_cwd=cwd, last_model=model or "")
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             snap["focus_session_id"] = res["id"]
+            snap["focus_host_id"] = "local"
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_bind_native_root":
@@ -1059,8 +1203,9 @@ class AppMcpServer:
                 timeout=15.0,
             )
             save_ui_prefs(self.state_dir, last_cwd=cwd)
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             snap["focus_session_id"] = res["id"]
+            snap["focus_host_id"] = "local"
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_fork_native_root":
@@ -1080,8 +1225,9 @@ class AppMcpServer:
                 timeout=15.0,
             )
             save_ui_prefs(self.state_dir, last_cwd=cwd, last_model=model or "")
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             snap["focus_session_id"] = res["id"]
+            snap["focus_host_id"] = "local"
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_list_projects":
@@ -1173,21 +1319,29 @@ class AppMcpServer:
             return self._ok_result(f"acp={len(acp_sessions)}", {"acp_sessions": acp_sessions})
 
         if name == "app_archive_session":
-            info = ensure_host_running(self.state_dir, self.repo_path)
-            res = post_host(
-                info,
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
                 "/user/archive",
                 {"session_id": str(args["session_id"]), "archived": bool(args.get("archived", True))},
+                auto_start_local=True,
                 timeout=15.0,
             )
-            snap = try_get_snapshot(self.state_dir)
+            snap = try_get_aggregated_snapshot(self.state_dir)
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_get_worktree_status":
-            info = read_host_info(self.state_dir)
-            if not info:
-                raise RuntimeError("SessionHost offline")
-            res = post_host(info, "/user/worktree_status", {"session_id": str(args["session_id"])}, timeout=10.0)
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
+                "/user/worktree_status",
+                {"session_id": str(args["session_id"])},
+                timeout=10.0,
+            )
             return self._ok_result(res.get("branch") or "status", res)
 
         # Model-facing SPEC §4 tools

@@ -1362,6 +1362,54 @@ const html = `<!DOCTYPE html>
       gap: 6px;
       flex-shrink: 0;
     }
+    .host-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-primary);
+      flex-shrink: 0;
+    }
+    .host-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--fg-secondary);
+      background: var(--bg-secondary);
+      border: 1px solid transparent;
+    }
+    .host-pill.is-active {
+      background: var(--bg-tertiary);
+      color: var(--fg-primary);
+      border-color: var(--border);
+      font-weight: 500;
+    }
+    .host-group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg-muted);
+      letter-spacing: 0.02em;
+    }
+    .remote-tag {
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 400;
+      background: var(--bg-tertiary);
+      color: var(--fg-secondary);
+      margin-left: 6px;
+    }
     details.more-opts summary, details.manual-box summary {
       cursor: pointer;
       font-size: 12px;
@@ -1397,6 +1445,8 @@ const html = `<!DOCTYPE html>
         </button>
       </div>
     </div>
+
+    <div id="host-filter-bar" class="host-bar" hidden></div>
 
     <div id="error-box" class="error-banner" hidden>
       <span id="error-text"></span>

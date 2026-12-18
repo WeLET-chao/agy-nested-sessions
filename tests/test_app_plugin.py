@@ -1151,5 +1151,139 @@ class TestAntigravityAppPlugin(unittest.TestCase):
             host.shutdown()
 
 
+class MultiHostAndWslBridgeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix="agy_multihost_test_")
+        self.state_dir = os.path.join(self.tmp, "state")
+        os.makedirs(self.state_dir, exist_ok=True)
+        self.repo_dir = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo_dir, exist_ok=True)
+
+    def tearDown(self) -> None:
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _load_module(name: str, rel_path: str) -> Any:
+        import importlib.util
+
+        path = os.path.join(PKG_ROOT, rel_path)
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_load_remotes_and_mocked_snapshot_fetch(self) -> None:
+        from agy_sessions import remote_bridge
+
+        cfg_path = remote_bridge.remotes_config_path(self.state_dir)
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "remotes": [
+                        {"id": "local", "ssh_target": "ignored-local"},
+                        {"id": "disabled", "ssh_target": "host-d", "enabled": False},
+                        {"id": "gpu-1", "label": "GPU Box", "ssh_target": "gpu-box-ssh", "state_dir": "~/.agy-sessions"},
+                    ]
+                },
+                f,
+            )
+
+        remotes = remote_bridge.load_remotes(self.state_dir)
+        self.assertEqual(len(remotes), 1)
+        self.assertEqual(remotes[0]["id"], "gpu-1")
+        self.assertEqual(remotes[0]["label"], "GPU Box")
+        self.assertEqual(remotes[0]["ssh_target"], "gpu-box-ssh")
+
+        fake_stdout = json.dumps(
+            {
+                "ok": True,
+                "result": {
+                    "host": {"pid": 42, "port": 19999},
+                    "sessions": [{"id": "ses_rem1", "title": "Remote Task"}],
+                    "pending_permissions": [],
+                    "pending_notifications": [],
+                },
+            }
+        )
+        completed = subprocess.CompletedProcess(args=["ssh"], returncode=0, stdout=fake_stdout, stderr="")
+        with mock.patch("agy_sessions.remote_bridge.subprocess.run", return_value=completed) as m_run:
+            snaps = remote_bridge.fetch_remote_snapshots(remotes, timeout=3.0)
+        self.assertEqual(len(snaps), 1)
+        self.assertTrue(snaps[0]["online"])
+        self.assertEqual(snaps[0]["id"], "gpu-1")
+        self.assertEqual(snaps[0]["sessions"][0]["id"], "ses_rem1")
+        self.assertIn("gpu-box-ssh", m_run.call_args[0][0])
+
+    def test_aggregated_snapshot_and_remote_tool_routing(self) -> None:
+        from agy_sessions import remote_bridge
+
+        with open(remote_bridge.remotes_config_path(self.state_dir), "w", encoding="utf-8") as f:
+            json.dump({"remotes": [{"id": "gpu-1", "label": "GPU Box", "ssh_target": "gpu-box"}]}, f)
+
+        mod = self._load_module("app_mcp_server_mh_test", os.path.join("app-plugin", "server", "app_mcp_server.py"))
+        local_snap = {
+            "host": {"pid": 111, "port": 18881},
+            "sessions": [{"id": "ses_loc1", "title": "Local Task"}],
+            "pending_permissions": [],
+            "pending_notifications": [{"id": "n_loc", "parent_id": "ses_loc1", "report": "ok"}],
+        }
+        remote_snaps = [
+            {
+                "id": "gpu-1",
+                "label": "GPU Box",
+                "online": True,
+                "is_remote": True,
+                "error": None,
+                "host": {"pid": 222, "port": 18882},
+                "sessions": [{"id": "ses_rem1", "title": "Remote Task"}],
+                "pending_permissions": [{"id": "perm_r", "session_id": "ses_rem1"}],
+                "pending_notifications": [{"id": "n_rem", "parent_id": "ses_rem1", "report": "done"}],
+            }
+        ]
+        with mock.patch.object(mod, "try_get_snapshot", return_value=local_snap), \
+             mock.patch("agy_sessions.remote_bridge.fetch_remote_snapshots", return_value=remote_snaps):
+            agg = mod.try_get_aggregated_snapshot(self.state_dir)
+
+        self.assertEqual(len(agg["hosts"]), 2)
+        self.assertEqual([s["host_id"] for s in agg["sessions"]], ["local", "gpu-1"])
+        self.assertEqual([s["is_remote"] for s in agg["sessions"]], [False, True])
+        self.assertEqual(agg["pending_permissions"][0]["host_id"], "gpu-1")
+        self.assertEqual([n["host_id"] for n in agg["pending_notifications"]], ["local", "gpu-1"])
+
+        app_html = os.path.join(PKG_ROOT, "app-plugin", "ui", "dist", "app.html")
+        srv = mod.AppMcpServer(state_dir=self.state_dir, repo_path=PKG_ROOT, app_html_path=app_html)
+        with mock.patch("agy_sessions.remote_bridge.post_remote_host", return_value={"events": [{"id": 1, "text": "hi"}], "next_cursor": None}) as m_post:
+            res = srv._handle_tool_call("app_get_transcript", {"session_id": "ses_rem1", "host_id": "gpu-1", "limit": 50})
+        self.assertEqual(res["structuredContent"]["events"][0]["text"], "hi")
+        self.assertEqual(m_post.call_args[0][0]["id"], "gpu-1")
+        self.assertEqual(m_post.call_args[0][1], "/user/transcript")
+
+        with mock.patch("agy_sessions.remote_bridge.post_remote_host", return_value={"queued": False}) as m_send, \
+             mock.patch.object(mod, "try_get_aggregated_snapshot", return_value=agg):
+            res_send = srv._handle_tool_call("app_send_message", {"session_id": "ses_rem1", "host_id": "gpu-1", "message": "hello"})
+        self.assertIn('"queued": false', res_send["content"][0]["text"])
+        self.assertEqual(m_send.call_args[0][1], "/user/send")
+        self.assertEqual(m_send.call_args[0][2]["message"], "hello")
+
+    def test_build_wsl_mcp_config(self) -> None:
+        inst = self._load_module("install_plugin_wsl_test", os.path.join("app-plugin", "install_plugin.py"))
+        cfg = inst.build_wsl_mcp_config("/home/dev/agy-nested-sessions", state_dir="~/.agy-sessions", distro="Ubuntu-22.04")
+        srv = cfg["mcpServers"]["nested_sessions"]
+        self.assertEqual(srv["command"], "wsl.exe")
+        self.assertIn("-d", srv["args"])
+        self.assertIn("Ubuntu-22.04", srv["args"])
+        self.assertIn("--repo-path", srv["args"])
+        self.assertIn("/home/dev/agy-nested-sessions", srv["args"])
+        self.assertIn("--state-dir", srv["args"])
+        self.assertIn("~/.agy-sessions", srv["args"])
+
+        default_cfg = inst.build_wsl_mcp_config("/home/dev/agy-nested-sessions")
+        default_args = default_cfg["mcpServers"]["nested_sessions"]["args"]
+        self.assertNotIn("-d", default_args)
+
+
 if __name__ == "__main__":
     unittest.main()

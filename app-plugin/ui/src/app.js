@@ -13,6 +13,7 @@ import {
   countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
+  filterByHost,
   filterNativeConversations,
   formatLocalTime,
   formatMessageRole,
@@ -24,6 +25,7 @@ import {
   getSurfaceCapabilities,
   groupModels,
   groupNotificationsByParent,
+  groupTreeByHost,
   isExternalRoot,
   isPlaceholderExternalTitle,
   parseInlineTokens,
@@ -39,6 +41,9 @@ const state = {
   online: false,
   host: null,
   sessions: [],
+  hosts: [],
+  activeHostFilter: "all",
+  selectedHostId: "local",
   pendingPermissions: [],
   pendingNotifications: [],
   selectedSessionId: null,
@@ -95,10 +100,32 @@ function resolveDisplayTitle(session) {
   return session.title || "";
 }
 
+function getSelectedSession() {
+  if (!state.selectedSessionId) return null;
+  const targetHost = state.selectedHostId || "local";
+  return (
+    state.sessions.find(
+      (s) => s.id === state.selectedSessionId && (s.host_id || "local") === targetHost
+    ) ||
+    state.sessions.find((s) => s.id === state.selectedSessionId) ||
+    null
+  );
+}
+
+function isHostOnline(hostId) {
+  const hid = hostId || "local";
+  if (Array.isArray(state.hosts) && state.hosts.length > 0) {
+    const matched = state.hosts.find((h) => h && h.id === hid);
+    if (matched) return Boolean(matched.online);
+  }
+  return hid === "local" ? Boolean(state.online) : false;
+}
+
 function applySnapshot(data) {
   if (!data || typeof data !== "object") return;
   if (typeof data.online === "boolean") state.online = data.online;
   if ("host" in data) state.host = data.host || null;
+  if (Array.isArray(data.hosts)) state.hosts = data.hosts;
   if (Array.isArray(data.sessions)) state.sessions = data.sessions;
   if (Array.isArray(data.pending_permissions)) state.pendingPermissions = data.pending_permissions;
   if (Array.isArray(data.pending_notifications)) state.pendingNotifications = data.pending_notifications;
@@ -107,11 +134,20 @@ function applySnapshot(data) {
   }
   if (data.error) state.error = data.error;
 
-  if (data.focus_session_id && state.sessions.some((s) => s.id === data.focus_session_id)) {
-    state.selectedSessionId = data.focus_session_id;
-  } else if (!state.selectedSessionId || !state.sessions.some((s) => s.id === state.selectedSessionId)) {
-    const tree = buildSessionTree(state.sessions, state.showArchived);
-    state.selectedSessionId = tree.length > 0 ? tree[0].id : null;
+  const focusHost = data.focus_host_id || state.selectedHostId || "local";
+  const focusMatched = data.focus_session_id
+    ? state.sessions.find(
+        (s) => s.id === data.focus_session_id && (s.host_id || "local") === focusHost
+      ) || state.sessions.find((s) => s.id === data.focus_session_id)
+    : null;
+  if (focusMatched) {
+    state.selectedSessionId = focusMatched.id;
+    state.selectedHostId = focusMatched.host_id || "local";
+  } else if (!getSelectedSession()) {
+    const tree = buildSessionTree(filterByHost(state.sessions, state.activeHostFilter), state.showArchived);
+    const first = tree[0] || buildSessionTree(state.sessions, state.showArchived)[0] || null;
+    state.selectedSessionId = first ? first.id : null;
+    state.selectedHostId = first ? first.host_id || "local" : "local";
   }
 
   if (
@@ -150,13 +186,16 @@ async function refreshAll() {
   try {
     const snap = await callAppTool("app_get_snapshot", {});
     if (snap) applySnapshot(snap);
-    if (state.online && state.selectedSessionId && state.rightMode === "detail") {
+    const selected = getSelectedSession();
+    const selHost = (selected && selected.host_id) || state.selectedHostId || "local";
+    if (selected && isHostOnline(selHost) && state.rightMode === "detail") {
       const tx = await callAppTool("app_get_transcript", {
-        session_id: state.selectedSessionId,
+        session_id: selected.id,
+        host_id: selHost,
         limit: 80,
       });
       state.transcript = tx && Array.isArray(tx.events) ? tx.events : [];
-    } else if (!state.online) {
+    } else if (!selected || !isHostOnline(selHost)) {
       state.transcript = [];
     }
   } catch (err) {
@@ -193,8 +232,14 @@ function scheduleNextPoll() {
   }, delay);
 }
 
-function selectSession(sessionId) {
+function selectSession(sessionId, hostId = null) {
+  const matched =
+    hostId
+      ? state.sessions.find((s) => s.id === sessionId && (s.host_id || "local") === hostId)
+      : state.sessions.find((s) => s.id === sessionId && (s.host_id || "local") === state.selectedHostId) ||
+        state.sessions.find((s) => s.id === sessionId);
   state.selectedSessionId = sessionId;
+  state.selectedHostId = hostId || (matched && matched.host_id) || "local";
   state.rightMode = "detail";
   state.dirPickerOpen = false;
   state.worktreeStatusText = null;
@@ -569,9 +614,10 @@ function renderPending() {
   const list = document.getElementById("pending-list");
   list.textContent = "";
 
-  const proposals = state.sessions.filter((s) => s.state === "proposed");
-  const perms = state.pendingPermissions || [];
-  const notifs = state.pendingNotifications || [];
+  const scopedSessions = filterByHost(state.sessions, state.activeHostFilter);
+  const proposals = scopedSessions.filter((s) => s.state === "proposed");
+  const perms = filterByHost(state.pendingPermissions || [], state.activeHostFilter);
+  const notifs = filterByHost(state.pendingNotifications || [], state.activeHostFilter);
 
   if (proposals.length === 0 && perms.length === 0 && notifs.length === 0) {
     sec.hidden = true;
@@ -579,7 +625,12 @@ function renderPending() {
   }
   sec.hidden = false;
 
-  const byId = new Map(state.sessions.map((s) => [s.id, s]));
+  const byId = new Map();
+  for (const s of state.sessions) {
+    const hid = s.host_id || "local";
+    byId.set(`${hid}:${s.id}`, s);
+    if (!byId.has(s.id) || hid === "local") byId.set(s.id, s);
+  }
 
   if (notifs.length > 0) {
     const groups = groupNotificationsByParent(notifs, byId, resolveDisplayTitle);
@@ -590,6 +641,12 @@ function renderPending() {
       head.className = "card-head";
       const targetSpan = document.createElement("span");
       targetSpan.textContent = `待回传 → ${grp.parentTitle}`;
+      if (grp.isRemote) {
+        const tag = document.createElement("span");
+        tag.className = "remote-tag";
+        tag.textContent = grp.hostLabel || grp.hostId;
+        targetSpan.appendChild(tag);
+      }
       const cntBadge = document.createElement("span");
       cntBadge.className = "badge";
       cntBadge.textContent = `${grp.items.length}`;
@@ -605,11 +662,12 @@ function renderPending() {
 
       const relayText = formatRelayMessage(byId, grp.items);
       const parentId = grp.parentId;
+      const hostId = grp.hostId || "local";
       const notifIds = grp.items.map((n) => n.id);
       const match = checkRelayTargetMatch(grp.parentSession, state.activeConversationId);
 
       card.append(head, body);
-      if (match === "mismatch") {
+      if (match === "mismatch" && !grp.isRemote) {
         const warn = document.createElement("div");
         warn.className = "relay-warn";
         warn.textContent = `当前窗口不是「${grp.parentTitle}」，请先切回目标对话`;
@@ -618,7 +676,7 @@ function renderPending() {
 
       const actions = document.createElement("div");
       actions.className = "card-actions";
-      if (match !== "mismatch" && state.caps.canMessage) {
+      if (!grp.isRemote && match !== "mismatch" && state.caps.canMessage) {
         const relayBtn = document.createElement("button");
         relayBtn.type = "button";
         relayBtn.className = "primary";
@@ -626,7 +684,7 @@ function renderPending() {
         relayBtn.addEventListener("click", () =>
           enqueueAction(async () => {
             await app.sendMessage({ role: "user", content: [{ type: "text", text: relayText }] });
-            await callAppTool("app_ack_notifications", { parent_id: parentId, notification_ids: notifIds });
+            await callAppTool("app_ack_notifications", { parent_id: parentId, host_id: hostId, notification_ids: notifIds });
           })
         );
         actions.appendChild(relayBtn);
@@ -647,7 +705,7 @@ function renderPending() {
         copyBtn.addEventListener("click", () => void copyText(relayText));
         actions.appendChild(copyBtn);
 
-        if (state.caps.canMessage) {
+        if (!grp.isRemote && state.caps.canMessage) {
           const isArmed = state.confirmRelayParentId === parentId;
           const sendHereBtn = document.createElement("button");
           sendHereBtn.type = "button";
@@ -662,13 +720,13 @@ function renderPending() {
             state.confirmRelayParentId = null;
             void enqueueAction(async () => {
               await app.sendMessage({ role: "user", content: [{ type: "text", text: relayText }] });
-              await callAppTool("app_ack_notifications", { parent_id: parentId, notification_ids: notifIds });
+              await callAppTool("app_ack_notifications", { parent_id: parentId, host_id: hostId, notification_ids: notifIds });
             });
           });
           actions.appendChild(sendHereBtn);
         }
       }
-      if (state.caps.canUpdateContext) {
+      if (!grp.isRemote && state.caps.canUpdateContext) {
         const ctxBtn = document.createElement("button");
         ctxBtn.type = "button";
         ctxBtn.className = "ghost";
@@ -681,13 +739,15 @@ function renderPending() {
         );
         actions.appendChild(ctxBtn);
       }
-      if (match !== "match") {
+      if (grp.isRemote || match !== "match") {
         const ackBtn = document.createElement("button");
         ackBtn.type = "button";
         ackBtn.className = "ghost";
         ackBtn.textContent = "已读";
         ackBtn.addEventListener("click", () =>
-          enqueueAction(() => callAppTool("app_ack_notifications", { parent_id: parentId, notification_ids: notifIds }))
+          enqueueAction(() =>
+            callAppTool("app_ack_notifications", { parent_id: parentId, host_id: hostId, notification_ids: notifIds })
+          )
         );
         actions.appendChild(ackBtn);
       }
@@ -701,19 +761,28 @@ function renderPending() {
     card.className = "card";
     const head = document.createElement("div");
     head.className = "card-head";
-    head.textContent = `工具授权 · ${p.session_id}`;
+    const hTxt = document.createElement("span");
+    hTxt.textContent = `工具授权 · ${p.session_id}`;
+    head.appendChild(hTxt);
+    if (p.is_remote) {
+      const rTag = document.createElement("span");
+      rTag.className = "remote-tag";
+      rTag.textContent = p.host_label || p.host_id;
+      head.appendChild(rTag);
+    }
     const meta = document.createElement("div");
     meta.className = "card-meta";
     meta.textContent = p.title || p.kind || p.id;
     const actions = document.createElement("div");
     actions.className = "card-actions";
+    const hostId = p.host_id || "local";
 
     const allowBtn = document.createElement("button");
     allowBtn.type = "button";
     allowBtn.className = "primary";
     allowBtn.textContent = "批准";
     allowBtn.addEventListener("click", () =>
-      enqueueAction(() => callAppTool("app_resolve_permission", { request_id: p.id, decision: "allow" }))
+      enqueueAction(() => callAppTool("app_resolve_permission", { request_id: p.id, host_id: hostId, decision: "allow" }))
     );
 
     const rejectBtn = document.createElement("button");
@@ -721,7 +790,7 @@ function renderPending() {
     rejectBtn.className = "danger";
     rejectBtn.textContent = "拒绝";
     rejectBtn.addEventListener("click", () =>
-      enqueueAction(() => callAppTool("app_resolve_permission", { request_id: p.id, decision: "reject" }))
+      enqueueAction(() => callAppTool("app_resolve_permission", { request_id: p.id, host_id: hostId, decision: "reject" }))
     );
 
     actions.append(allowBtn, rejectBtn);
@@ -736,6 +805,12 @@ function renderPending() {
     head.className = "card-head";
     const titleSpan = document.createElement("span");
     titleSpan.textContent = prop.title;
+    if (prop.is_remote) {
+      const rTag = document.createElement("span");
+      rTag.className = "remote-tag";
+      rTag.textContent = prop.host_label || prop.host_id;
+      titleSpan.appendChild(rTag);
+    }
     const badge = document.createElement("span");
     badge.className = "badge badge-proposed";
     badge.textContent = prop.initiation;
@@ -745,6 +820,7 @@ function renderPending() {
     meta.className = "card-meta";
     meta.textContent = (prop.pending_prompt || prop.id).slice(0, 140);
 
+    const hostId = prop.host_id || "local";
     const actions = document.createElement("div");
     actions.className = "card-actions";
     const openBtn = document.createElement("button");
@@ -753,7 +829,7 @@ function renderPending() {
     openBtn.textContent = prop.initiation === "offer" ? "新会话" : "打开";
     openBtn.addEventListener("click", () =>
       enqueueAction(async () => {
-        const snap = await callAppTool("app_resolve_proposal", { proposal_id: prop.id, choice: "new" });
+        const snap = await callAppTool("app_resolve_proposal", { proposal_id: prop.id, host_id: hostId, choice: "new" });
         if (snap) applySnapshot(snap);
         state.rightMode = "detail";
       })
@@ -766,7 +842,7 @@ function renderPending() {
       hereBtn.className = "ghost";
       hereBtn.textContent = "在这里做";
       hereBtn.addEventListener("click", () =>
-        enqueueAction(() => callAppTool("app_resolve_proposal", { proposal_id: prop.id, choice: "here" }))
+        enqueueAction(() => callAppTool("app_resolve_proposal", { proposal_id: prop.id, host_id: hostId, choice: "here" }))
       );
       actions.appendChild(hereBtn);
     } else {
@@ -775,7 +851,7 @@ function renderPending() {
       dismissBtn.className = "ghost";
       dismissBtn.textContent = "撤回";
       dismissBtn.addEventListener("click", () =>
-        enqueueAction(() => callAppTool("app_dismiss_proposal", { proposal_id: prop.id }))
+        enqueueAction(() => callAppTool("app_dismiss_proposal", { proposal_id: prop.id, host_id: hostId }))
       );
       actions.appendChild(dismissBtn);
     }
@@ -787,20 +863,22 @@ function renderPending() {
 function makeSessionRow(s, isChild) {
   const ext = isExternalRoot(s);
   const displayTitle = resolveDisplayTitle(s);
+  const rowHost = s.host_id || "local";
+  const isSelected = state.selectedSessionId === s.id && state.selectedHostId === rowHost;
   const btn = document.createElement("div");
   btn.setAttribute("role", "button");
   btn.tabIndex = 0;
   btn.className =
     "session-row" +
     (isChild ? " is-child" : "") +
-    (state.selectedSessionId === s.id ? " selected" : "");
-  btn.title = `${displayTitle} (#${s.id})${s.cwd ? `\n${s.cwd}` : ""}`;
-  btn.addEventListener("click", () => selectSession(s.id));
+    (isSelected ? " selected" : "");
+  btn.title = `${displayTitle} (#${s.id})${s.is_remote ? ` [${s.host_label || rowHost}]` : ""}${s.cwd ? `\n${s.cwd}` : ""}`;
+  btn.addEventListener("click", () => selectSession(s.id, rowHost));
   btn.addEventListener("keydown", (e) => {
     if (e.target !== btn) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      selectSession(s.id);
+      selectSession(s.id, rowHost);
     }
   });
 
@@ -1170,17 +1248,54 @@ function render() {
   const createBtn = document.getElementById("create-root-btn");
   const wsEl = document.getElementById("workspace");
 
+  const hasRemotes = Array.isArray(state.hosts) && state.hosts.length > 1;
   dot.className = state.online ? "dot online" : "dot";
   if (state.online) {
     startBtn.disabled = state.restartBusy;
-    label.textContent = state.restartBusy ? "重启中…" : "服务就绪";
-    startBtn.title = "点击重启后台服务（SessionHost）";
+    label.textContent = state.restartBusy ? "重启中…" : hasRemotes ? "本机就绪" : "服务就绪";
+    startBtn.title = "点击重启本机后台服务（SessionHost）";
   } else {
     startBtn.disabled = state.restartBusy || actionQueue.isBusy();
-    label.textContent = state.restartBusy ? "启动中…" : "未启动 · 点击启动";
-    startBtn.title = "点击启动后台服务（SessionHost）";
+    label.textContent = state.restartBusy ? "启动中…" : hasRemotes ? "本机未启动 · 点击启动" : "未启动 · 点击启动";
+    startBtn.title = "点击启动本机后台服务（SessionHost）";
     state.restartConfirmOpen = false;
     state.restartBlockedCount = 0;
+  }
+
+  const hostBar = document.getElementById("host-filter-bar");
+  if (hostBar) {
+    hostBar.textContent = "";
+    hostBar.hidden = !hasRemotes;
+    if (hasRemotes) {
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "host-pill" + (state.activeHostFilter === "all" ? " is-active" : "");
+      allBtn.textContent = "全部主机";
+      allBtn.addEventListener("click", () => {
+        state.activeHostFilter = "all";
+        render();
+      });
+      hostBar.appendChild(allBtn);
+
+      for (const h of state.hosts) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "host-pill" + (state.activeHostFilter === h.id ? " is-active" : "");
+        pill.title = h.online
+          ? `${h.label} 在线${h.host && h.host.port ? ` (127.0.0.1:${h.host.port})` : ""}`
+          : `${h.label} 离线${h.error ? `: ${h.error}` : ""}`;
+        const hDot = document.createElement("span");
+        hDot.className = h.online ? "dot online" : "dot";
+        const hLbl = document.createElement("span");
+        hLbl.textContent = h.label;
+        pill.append(hDot, hLbl);
+        pill.addEventListener("click", () => {
+          state.activeHostFilter = h.id;
+          render();
+        });
+        hostBar.appendChild(pill);
+      }
+    }
   }
   existingBtn.disabled = actionQueue.isBusy();
   createBtn.disabled = actionQueue.isBusy();
@@ -1222,26 +1337,44 @@ function render() {
 
   const listEl = document.getElementById("session-list");
   listEl.textContent = "";
-  const tree = buildSessionTree(state.sessions, state.showArchived);
+  const scopedSessions = filterByHost(state.sessions, state.activeHostFilter);
+  const tree = buildSessionTree(scopedSessions, state.showArchived);
+  const renderRootGroup = (root) => {
+    const grp = document.createElement("div");
+    grp.className = "session-group";
+    grp.appendChild(makeSessionRow(root, false));
+    if (root.children.length > 0) {
+      const kidsWrap = document.createElement("div");
+      kidsWrap.className = "session-children";
+      for (const kid of root.children) {
+        kidsWrap.appendChild(makeSessionRow(kid, true));
+      }
+      grp.appendChild(kidsWrap);
+    }
+    return grp;
+  };
   if (tree.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = state.online ? "暂无会话（点 新建 或 接入已有）" : "后台服务未启动";
+    empty.textContent = state.online || hasRemotes ? "暂无会话（点 新建 或 接入已有）" : "后台服务未启动";
     listEl.appendChild(empty);
+  } else if (hasRemotes && state.activeHostFilter === "all") {
+    for (const hg of groupTreeByHost(tree, state.hosts)) {
+      const hHead = document.createElement("div");
+      hHead.className = "host-group-head";
+      const hName = document.createElement("span");
+      hName.textContent = hg.host.label || hg.host.id;
+      const hState = document.createElement("span");
+      hState.textContent = hg.host.online ? "在线" : "离线";
+      hHead.append(hName, hState);
+      listEl.appendChild(hHead);
+      for (const root of hg.roots) {
+        listEl.appendChild(renderRootGroup(root));
+      }
+    }
   } else {
     for (const root of tree) {
-      const grp = document.createElement("div");
-      grp.className = "session-group";
-      grp.appendChild(makeSessionRow(root, false));
-      if (root.children.length > 0) {
-        const kidsWrap = document.createElement("div");
-        kidsWrap.className = "session-children";
-        for (const kid of root.children) {
-          kidsWrap.appendChild(makeSessionRow(kid, true));
-        }
-        grp.appendChild(kidsWrap);
-      }
-      listEl.appendChild(grp);
+      listEl.appendChild(renderRootGroup(root));
     }
   }
 
@@ -1258,7 +1391,7 @@ function render() {
 
   renderExistingSection();
 
-  const selected = state.sessions.find((s) => s.id === state.selectedSessionId) || null;
+  const selected = getSelectedSession();
   const detailSec = document.getElementById("detail-section");
   const showDetail = state.rightMode === "detail" && !state.dirPickerOpen && Boolean(selected);
   detailSec.hidden = !showDetail;
@@ -1266,9 +1399,12 @@ function render() {
     return;
   }
 
+  const selHostId = selected.host_id || "local";
   const displayTitle = resolveDisplayTitle(selected);
   const isExt = isExternalRoot(selected);
-  const parentSess = selected.parent_id ? state.sessions.find((s) => s.id === selected.parent_id) || null : null;
+  const parentSess = selected.parent_id
+    ? state.sessions.find((s) => s.id === selected.parent_id && (s.host_id || "local") === selHostId) || null
+    : null;
   document.getElementById("detail-title").textContent = displayTitle;
   document.getElementById("detail-title").title = `${displayTitle} (#${selected.id})`;
   document.getElementById("detail-id").textContent = ` #${selected.id}`;
@@ -1285,16 +1421,17 @@ function render() {
     pinBtn.title = isPinned ? "已挂到左侧主对话框，点击取消引用" : "将此子会话挂到左侧主对话框作为引用胶囊";
   }
   const relayBtn = document.getElementById("relay-selected-btn");
-  relayBtn.hidden = !state.caps.canMessage || (isExt && !selected.parent_id);
+  relayBtn.hidden = Boolean(selected.is_remote) || !state.caps.canMessage || (isExt && !selected.parent_id);
   if (parentSess) {
     relayBtn.title = `回传到父会话 ${resolveDisplayTitle(parentSess)}（当前窗口打开目标对话时点按）`;
   }
   document.getElementById("archive-btn").textContent = selected.state === "archived" ? "恢复" : "归档";
 
   const wtBranch = selected.worktree && selected.worktree.branch ? ` · ${selected.worktree.branch}` : "";
+  const hostPrefix = selected.is_remote ? `${selected.host_label || selHostId} · ` : "";
   const stateText = formatSessionState(selected.state, isExt && !selected.parent_id);
   const metaEl = document.getElementById("detail-meta");
-  metaEl.textContent = `${stateText}${wtBranch} · ${formatShortPath(selected.cwd)}`;
+  metaEl.textContent = `${hostPrefix}${stateText}${wtBranch} · ${formatShortPath(selected.cwd)}`;
   metaEl.title = `#${selected.id} · ${selected.cwd}`;
 
   const wtBox = document.getElementById("worktree-status-box");
@@ -1309,11 +1446,13 @@ function render() {
   const events = state.transcript || [];
   const showKidCards = isExt && !selected.parent_id && events.length === 0;
   const kids = showKidCards
-    ? state.sessions.filter((s) => s.parent_id === selected.id && s.state !== "archived")
+    ? state.sessions.filter(
+        (s) => s.parent_id === selected.id && (s.host_id || "local") === selHostId && s.state !== "archived"
+      )
     : [];
   const txKey = showKidCards
-    ? `ext:${selected.id}|${kids.map((k) => `${k.id}:${k.state}:${(k.worktree && k.worktree.branch) || ""}:${(k.last_report || "").length}`).join(",")}`
-    : `ev:${selected.id}|${events.map((e) => `${e.id || ""}:${e.turn_id || ""}:${e.role || ""}:${String(e.text || "").length}:${String(e.text || "").slice(-24)}`).join("|")}`;
+    ? `ext:${selHostId}:${selected.id}|${kids.map((k) => `${k.id}:${k.state}:${(k.worktree && k.worktree.branch) || ""}:${(k.last_report || "").length}`).join(",")}`
+    : `ev:${selHostId}:${selected.id}|${events.map((e) => `${e.id || ""}:${e.turn_id || ""}:${e.role || ""}:${String(e.text || "").length}:${String(e.text || "").slice(-24)}`).join("|")}`;
 
   if (txKey !== state.lastTranscriptKey) {
     state.lastTranscriptKey = txKey;
@@ -1327,7 +1466,7 @@ function render() {
           const card = document.createElement("button");
           card.type = "button";
           card.className = "child-summary-card";
-          card.addEventListener("click", () => selectSession(kid.id));
+          card.addEventListener("click", () => selectSession(kid.id, kid.host_id || selHostId));
           const kh = document.createElement("div");
           kh.className = "row-top";
           const kt = document.createElement("span");
@@ -1425,11 +1564,13 @@ function render() {
   const sendBtn = document.getElementById("send-btn");
   const msgInput = document.getElementById("msg-input");
   const canSend =
-    state.online &&
+    isHostOnline(selHostId) &&
     !isExt &&
     selected.state !== "dismissed" &&
     selected.state !== "archived";
-  msgInput.placeholder = isExt ? "" : `发消息给 ${displayTitle}…`;
+  msgInput.placeholder = isExt
+    ? ""
+    : `发消息给 ${displayTitle}${selected.is_remote ? ` (${selected.host_label || selHostId})` : ""}…`;
   targetEl.textContent = "";
   sendBtn.disabled = !canSend;
   msgInput.disabled = !canSend;
@@ -1692,24 +1833,28 @@ document.getElementById("copy-id-btn").addEventListener("click", () => {
 });
 
 document.getElementById("copy-cwd-btn").addEventListener("click", () => {
-  const selected = state.sessions.find((s) => s.id === state.selectedSessionId);
+  const selected = getSelectedSession();
   if (selected) void copyText(selected.cwd);
 });
 
 document.getElementById("pin-ref-btn").addEventListener("click", () => {
-  const selected = state.sessions.find((s) => s.id === state.selectedSessionId);
+  const selected = getSelectedSession();
   if (selected) togglePinSessionRef(selected);
 });
 
 document.getElementById("wt-status-btn").addEventListener("click", () => {
-  if (!state.selectedSessionId) return;
+  const selected = getSelectedSession();
+  if (!selected) return;
   if (state.worktreeStatusText) {
     state.worktreeStatusText = null;
     render();
     return;
   }
   void enqueueAction(async () => {
-    const st = await callAppTool("app_get_worktree_status", { session_id: state.selectedSessionId });
+    const st = await callAppTool("app_get_worktree_status", {
+      session_id: selected.id,
+      host_id: selected.host_id || "local",
+    });
     if (st) {
       if (!st.is_git) {
         state.worktreeStatusText = "当前目录不是 git 仓库";
@@ -1724,30 +1869,49 @@ document.getElementById("wt-status-btn").addEventListener("click", () => {
 });
 
 document.getElementById("archive-btn").addEventListener("click", () => {
-  const selected = state.sessions.find((s) => s.id === state.selectedSessionId);
+  const selected = getSelectedSession();
   if (!selected) return;
   const nextArchived = selected.state !== "archived";
   void enqueueAction(() =>
-    callAppTool("app_archive_session", { session_id: selected.id, archived: nextArchived })
+    callAppTool("app_archive_session", {
+      session_id: selected.id,
+      host_id: selected.host_id || "local",
+      archived: nextArchived,
+    })
   );
 });
 
 document.getElementById("stop-btn").addEventListener("click", () => {
-  if (!state.selectedSessionId) return;
-  void enqueueAction(() => callAppTool("app_cancel_session", { session_id: state.selectedSessionId }));
+  const selected = getSelectedSession();
+  if (!selected) return;
+  void enqueueAction(() =>
+    callAppTool("app_cancel_session", {
+      session_id: selected.id,
+      host_id: selected.host_id || "local",
+    })
+  );
 });
 
 document.getElementById("relay-selected-btn").addEventListener("click", () => {
-  const selected = state.sessions.find((s) => s.id === state.selectedSessionId);
-  if (!selected || !state.caps.canMessage) return;
-  const byId = new Map(state.sessions.map((s) => [s.id, s]));
-  const matching = (state.pendingNotifications || []).filter((n) => n.child_id === selected.id);
+  const selected = getSelectedSession();
+  if (!selected || selected.is_remote || !state.caps.canMessage) return;
+  const selHostId = selected.host_id || "local";
+  const byId = new Map();
+  for (const s of state.sessions) {
+    const hid = s.host_id || "local";
+    byId.set(`${hid}:${s.id}`, s);
+    if (!byId.has(s.id) || hid === "local") byId.set(s.id, s);
+  }
+  const matching = (state.pendingNotifications || []).filter(
+    (n) => n.child_id === selected.id && (n.host_id || "local") === selHostId
+  );
   const text = formatRelayMessage(byId, matching, selected);
   void enqueueAction(async () => {
     await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
     if (matching.length > 0) {
       await callAppTool("app_ack_notifications", {
         parent_id: matching[0].parent_id,
+        host_id: selHostId,
         notification_ids: matching.map((n) => n.id),
       });
     }
@@ -1783,11 +1947,13 @@ msgInput.addEventListener("keydown", (event) => {
 composerForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const text = msgInput.value.trim();
-  if (!text || !state.selectedSessionId) return;
+  const selected = getSelectedSession();
+  if (!text || !selected) return;
   msgInput.value = "";
   void enqueueAction(() =>
     callAppTool("app_send_message", {
-      session_id: state.selectedSessionId,
+      session_id: selected.id,
+      host_id: selected.host_id || "local",
       message: text,
     })
   );

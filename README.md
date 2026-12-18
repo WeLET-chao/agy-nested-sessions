@@ -61,6 +61,34 @@ python3 app-plugin/install_plugin.py
 
 插件会安装到 `~/.gemini/config/plugins/agy-nested-sessions/`（自动写入当前仓库的 `--repo-path`），与 CLI / IDE 扩展共享 `~/.agy-sessions/host.json` 和 `registry.db`。若后台运行着旧版 `SessionHost` 且确认无正在执行（`running`/`starting`）的子会话，可重启 `SessionHost` 使后端变更生效。
 
+### Windows Desktop + WSL 桥接安装与多主机聚合
+
+1. **Windows 桌面版 + WSL 后端桥接安装**（在 WSL 终端内执行）：
+
+```bash
+python3 app-plugin/install_plugin.py --wsl
+# 如有多个 WSL 发行版，可指定 --wsl-distro Ubuntu-22.04
+```
+
+脚本会将静态插件文件复制到 Windows 用户目录的 `~/.gemini/config/plugins/agy-nested-sessions/`，并生成通过 `wsl.exe` 启动 WSL 内 `app_mcp_server.py` 的 `mcp_config.json`。安装后在桌面版重载/重启使 MCP 与 `SessionHost` 运行在 WSL 内。
+
+2. **多主机 SSH 聚合（可选）**：在执行 `SessionHost` / MCP 的同一台机器（如 WSL）创建 `~/.agy-sessions/remotes.json`（推荐配合 `~/.ssh/config` 别名与 `ControlMaster` 免密复用）：
+
+```json
+{
+  "remotes": [
+    {
+      "id": "gpu-box",
+      "label": "GPU Server",
+      "ssh_target": "gpu-box",
+      "state_dir": "~/.agy-sessions"
+    }
+  ]
+}
+```
+
+配置后仅当可用主机超过 1 台时，插件顶栏会自动出现主机过滤条并按主机分组展示会话。远端主机支持查看记录、Git 改动、发消息、权限/提议审批、中断与归档；跨主机待办汇报保留「复制汇报」与「已读」（不跨机器自动注入远端原生对话，也不支持在远端直接新建根任务）。
+
 ### CLI 常用命令
 
 ```bash

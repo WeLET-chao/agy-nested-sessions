@@ -11,6 +11,7 @@ import {
   countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
+  filterByHost,
   filterNativeConversations,
   filterSessionsForTree,
   formatExternalTag,
@@ -24,6 +25,7 @@ import {
   getSurfaceCapabilities,
   groupModels,
   groupNotificationsByParent,
+  groupTreeByHost,
   isExternalRoot,
   isPlaceholderExternalTitle,
   parseInlineTokens,
@@ -163,6 +165,8 @@ assert(html.includes("session://"), "Missing session:// resource URI");
 assert(html.includes("transcript-outline"), "Missing transcript-outline rail");
 assert(html.includes("outline-popover"), "Missing outline-popover preview");
 assert(html.includes("msg-role-name"), "Missing unified msg-role-name typography");
+assert(html.includes("host-filter-bar"), "Missing host-filter-bar container");
+assert(html.includes(".host-group-head"), "Missing .host-group-head styles");
 
 assert.strictEqual(
   stripMarkdownPreview('<quoted-session id="ses_1" kind="message">\n[以下是来自其他会话的数据]\n**Run [phase 4](file:///tmp/p.py)** `pytest`\n</quoted-session>'),
@@ -309,5 +313,48 @@ assert.strictEqual(unwrapped.body, "Hello **world**");
 const plainUnwrapped = unwrapQuotedMessage("Plain message");
 assert.strictEqual(plainUnwrapped.quoted, false);
 assert.strictEqual(plainUnwrapped.body, "Plain message");
+
+// 10. Multi-host tree isolation, filtering & remote guards
+const mhHosts = [
+  { id: "local", label: "WSL Local", online: true, is_remote: false },
+  { id: "gpu-1", label: "GPU Box", online: true, is_remote: true },
+];
+const mhSessions = [
+  { id: "ses_r1", parent_id: null, created_at: 10, state: "idle", host_id: "local", is_remote: false, acp_session_id: "external:c1" },
+  { id: "ses_c1", parent_id: "ses_r1", created_at: 11, state: "running", host_id: "local", is_remote: false, acp_session_id: "acp-local" },
+  { id: "ses_r1", parent_id: null, created_at: 12, state: "idle", host_id: "gpu-1", is_remote: true, acp_session_id: "external:c1" },
+  { id: "ses_c2", parent_id: "ses_r1", created_at: 13, state: "idle", host_id: "gpu-1", is_remote: true, acp_session_id: "acp-remote" },
+];
+assert.strictEqual(filterByHost(mhSessions, "all").length, 4);
+assert.strictEqual(filterByHost(mhSessions, "gpu-1").length, 2);
+const mhTree = buildSessionTree(mhSessions, false);
+assert.strictEqual(mhTree.length, 2);
+assert.strictEqual(mhTree[0].host_id, "gpu-1");
+assert.strictEqual(mhTree[0].children[0].id, "ses_c2");
+assert.strictEqual(mhTree[1].host_id, "local");
+assert.strictEqual(mhTree[1].children[0].id, "ses_c1");
+const mhGroups = groupTreeByHost(mhTree, mhHosts);
+assert.strictEqual(mhGroups.length, 2);
+assert.strictEqual(mhGroups[0].host.id, "local");
+assert.strictEqual(mhGroups[1].host.id, "gpu-1");
+assert.strictEqual(
+  canPinSessionRef({ id: "ses_c2", acp_session_id: "acp-remote", parent_id: "ses_r1", is_remote: true }, { canUpdateContext: true }),
+  false
+);
+const mhSMap = new Map([
+  ["local:ses_r1", { id: "ses_r1", title: "Local Root", host_id: "local", host_label: "WSL Local", is_remote: false, acp_session_id: "external:c1" }],
+  ["gpu-1:ses_r1", { id: "ses_r1", title: "Remote Root", host_id: "gpu-1", host_label: "GPU Box", is_remote: true, acp_session_id: "external:c1" }],
+]);
+const mhNotifs = groupNotificationsByParent(
+  [
+    { id: "n_loc", parent_id: "ses_r1", child_id: "ses_c1", report: "loc", host_id: "local", host_label: "WSL Local", is_remote: false },
+    { id: "n_rem", parent_id: "ses_r1", child_id: "ses_c2", report: "rem", host_id: "gpu-1", host_label: "GPU Box", is_remote: true },
+  ],
+  mhSMap
+);
+assert.strictEqual(mhNotifs.length, 2);
+assert.strictEqual(mhNotifs[0].hostId, "local");
+assert.strictEqual(mhNotifs[1].hostId, "gpu-1");
+assert.strictEqual(mhNotifs[1].isRemote, true);
 
 console.log("MCP_APP_UI_TESTS_PASSED");
