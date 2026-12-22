@@ -1289,6 +1289,30 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
         default_args = default_cfg["mcpServers"]["nested_sessions"]["args"]
         self.assertNotIn("-d", default_args)
 
+    def test_max_concurrent_children_default_and_precedence(self) -> None:
+        from agy_sessions import cli
+        from agy_sessions.registry import MAX_CONCURRENT_CHILDREN, resolve_max_concurrent_children
+
+        self.assertEqual(MAX_CONCURRENT_CHILDREN, 8)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGY_MAX_CONCURRENT_CHILDREN", None)
+            self.assertEqual(resolve_max_concurrent_children(None, self.state_dir), 8)
+
+            cfg_path = os.path.join(self.state_dir, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump({"max_concurrent_children": 10}, f)
+            self.assertEqual(resolve_max_concurrent_children(None, self.state_dir), 10)
+
+            with mock.patch.dict(os.environ, {"AGY_MAX_CONCURRENT_CHILDREN": "12"}):
+                self.assertEqual(resolve_max_concurrent_children(None, self.state_dir), 12)
+                self.assertEqual(resolve_max_concurrent_children(16, self.state_dir), 16)
+
+        with self.assertRaises(ValueError):
+            resolve_max_concurrent_children(0, self.state_dir)
+
+        parsed = cli.build_parser().parse_args(["host", "--max-concurrent-children", "12"])
+        self.assertEqual(parsed.max_concurrent_children, 12)
+
 
 if __name__ == "__main__":
     unittest.main()

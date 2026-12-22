@@ -12,10 +12,46 @@ import uuid
 from typing import Any
 
 MAX_DEPTH = 1
-MAX_CONCURRENT_CHILDREN = 4
+MAX_CONCURRENT_CHILDREN = 8
 MAX_OWN_INITIATIVE_PER_TURN = 3
 MAX_AUTO_WAKES = 5
 PROPOSAL_TTL_SECONDS = 7 * 24 * 3600
+
+
+def resolve_max_concurrent_children(
+    explicit: int | None = None,
+    state_dir: str | None = None,
+) -> int:
+    """Resolve max concurrent children: explicit arg > env > <state_dir>/config.json > default (8)."""
+    if explicit is not None:
+        val = int(explicit)
+        if val < 1:
+            raise ValueError("max_concurrent_children must be >= 1")
+        return val
+
+    env_raw = os.environ.get("AGY_MAX_CONCURRENT_CHILDREN", "").strip()
+    if env_raw:
+        try:
+            val = int(env_raw)
+            if val >= 1:
+                return val
+        except ValueError:
+            pass
+
+    if state_dir:
+        cfg_path = os.path.join(os.path.abspath(os.path.expanduser(state_dir)), "config.json")
+        if os.path.exists(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                if isinstance(cfg, dict) and cfg.get("max_concurrent_children") is not None:
+                    val = int(cfg["max_concurrent_children"])
+                    if val >= 1:
+                        return val
+            except Exception:
+                pass
+
+    return MAX_CONCURRENT_CHILDREN
 
 VALID_STATES = {
     "proposed",

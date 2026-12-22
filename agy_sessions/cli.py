@@ -15,7 +15,7 @@ from typing import Any
 
 from .host import SessionHost
 from .native_conversations import create_native_conversation
-from .registry import Registry, new_session_id
+from .registry import Registry, new_session_id, resolve_max_concurrent_children
 from .worktree import create_worktree, is_git_repo
 
 DEFAULT_STATE_DIR = os.path.expanduser("~/.agy-sessions")
@@ -53,17 +53,32 @@ def cmd_host(args: argparse.Namespace) -> int:
     os.makedirs(state_dir, exist_ok=True)
     db_path = args.db or os.path.join(state_dir, "registry.db")
     wt_root = os.path.join(state_dir, "worktrees")
+    max_children = resolve_max_concurrent_children(args.max_concurrent_children, state_dir=state_dir)
     host = SessionHost(
         db_path=db_path,
         worktree_root=wt_root,
         app_data_dir=args.app_data_dir,
         dangerously_skip_permissions=args.dangerously_skip_permissions,
+        max_concurrent_children=max_children,
     )
     port = host.start_http_server(port=args.port)
     info_path = _host_info_path(state_dir)
     with open(info_path, "w", encoding="utf-8") as f:
-        json.dump({"pid": os.getpid(), "port": port, "token": host.token, "db": db_path}, f, indent=2)
-    print(f"SessionHost listening on 127.0.0.1:{port} (db={db_path})", flush=True)
+        json.dump(
+            {
+                "pid": os.getpid(),
+                "port": port,
+                "token": host.token,
+                "db": db_path,
+                "max_concurrent_children": max_children,
+            },
+            f,
+            indent=2,
+        )
+    print(
+        f"SessionHost listening on 127.0.0.1:{port} (db={db_path}, max_concurrent_children={max_children})",
+        flush=True,
+    )
 
     stop_flag = False
 
@@ -428,6 +443,12 @@ def build_parser() -> argparse.ArgumentParser:
     ph.add_argument("--port", type=int, default=0)
     ph.add_argument("--app-data-dir", default="antigravity-cli")
     ph.add_argument("--dangerously-skip-permissions", action="store_true")
+    ph.add_argument(
+        "--max-concurrent-children",
+        type=int,
+        default=None,
+        help="Max concurrent running/starting children per parent (default: env AGY_MAX_CONCURRENT_CHILDREN, config.json, or 8)",
+    )
     ph.set_defaults(func=cmd_host)
 
     pr = sub.add_parser("create-root", help="Create and start a root session")

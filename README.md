@@ -135,7 +135,7 @@ python3 -m agy_sessions.cli spawn-native-child --title "Short Title" --cwd /path
 - **严格只读原生存储**：所有对 `~/.gemini/antigravity/` 的读取仅使用只读打开或 SQLite `file:...?mode=ro`；ACP 运行时使用独立的 `--app-data-dir antigravity-cli`。
 - **不自动合并与推送**：子会话默认规则禁止擅自合并分支或推送远端；跨会话文本统一以 `<quoted-session>` / `<side-sessions-event>` 标记为数据而非用户批准。
 - **官方接口限制**：`ConversationService` 仅公开 `Create / List / Get / Update / DeleteConversation`，没有 `SendMessage` 注入接口；MCP Apps 的 `app.sendMessage` 也仅作用于当前聚焦窗口。因此插件坚持“不使用未公开内部 RPC 或桌面模拟点击”，原生 App 父会话通过面板「回传」按钮完成确认回传。
-- **v1 配额限制**：最大嵌套深度 `1`；单个父会话最多 `4` 个并发子会话；每轮最多 `3` 个 `own_initiative` 提议；最多 `5` 次连续无人干预自动唤醒；`context="fork"` 采用父对话截断摘要交接。
+- **v1 配额限制**：最大嵌套深度 `1`；单个父会话默认最多 `8` 个并发子会话（可通过 `cli host --max-concurrent-children N`、环境变量 `AGY_MAX_CONCURRENT_CHILDREN` 或 `~/.agy-sessions/config.json` 中的 `max_concurrent_children` 配置）；每轮最多 `3` 个 `own_initiative` 提议；最多 `5` 次连续无人干预自动唤醒；`context="fork"` 采用父对话截断摘要交接。
 
 ---
 
