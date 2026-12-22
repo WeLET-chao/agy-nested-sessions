@@ -1797,3 +1797,300 @@ const html = `<!DOCTYPE html>
 const outPath = path.join(outDir, "app.html");
 fs.writeFileSync(outPath, html, "utf8");
 console.log(`Built ${outPath} (${Buffer.byteLength(html, "utf8")} bytes)`);
+
+const cardRes = await build({
+  entryPoints: [path.join(__dirname, "src", "card.js")],
+  bundle: true,
+  charset: "utf8",
+  format: "iife",
+  platform: "browser",
+  target: ["es2022"],
+  write: false,
+  minify: false,
+});
+
+const bundledCardJs = cardRes.outputFiles[0].text.replace(/<\/script>/gi, "<\\/script>");
+
+const cardHtml = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Nested Session</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --_bg-primary: #ffffff;
+      --_bg-subtle: #f5f6f8;
+      --_bg-hover: rgba(15, 23, 42, 0.045);
+      --_bg-selected: #eceef1;
+      --_fg-primary: #2c3038;
+      --_fg-secondary: #6b7280;
+      --_fg-muted: #9ca3af;
+      --_border: rgba(15, 23, 42, 0.10);
+      --_border-subtle: rgba(15, 23, 42, 0.06);
+      --_btn-primary-bg: #2c3038;
+      --_btn-primary-fg: #ffffff;
+      --_accent: #3b82f6;
+      --_danger: #dc2626;
+      --_success: #16a34a;
+      --_warning: #b45309;
+
+      --bg-primary: var(--color-background-primary, var(--_bg-primary));
+      --bg-secondary: var(--color-background-secondary, var(--_bg-subtle));
+      --bg-hover: var(--color-background-ghost, var(--_bg-hover));
+      --bg-tertiary: var(--color-background-tertiary, var(--_bg-selected));
+      --fg-primary: var(--color-text-primary, var(--_fg-primary));
+      --fg-secondary: var(--color-text-secondary, var(--_fg-secondary));
+      --fg-muted: var(--color-text-tertiary, var(--_fg-muted));
+      --border: var(--color-border-primary, var(--_border));
+      --border-subtle: var(--color-border-secondary, var(--_border-subtle));
+      --btn-primary-bg: var(--color-background-inverse, var(--_btn-primary-bg));
+      --btn-primary-fg: var(--color-text-inverse, var(--_btn-primary-fg));
+      --accent: var(--color-ring-primary, var(--_accent));
+      --success: var(--color-text-success, var(--_success));
+      --warning: var(--color-text-warning, var(--_warning));
+      --error-text: var(--color-text-danger, var(--_danger));
+      --radius-sm: var(--border-radius-sm, 6px);
+      --radius-md: var(--border-radius-md, 8px);
+      --ui-font-sans: var(--font-sans, "Inter", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif);
+      accent-color: var(--accent);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --_bg-primary: #141517;
+        --_bg-subtle: #1e2024;
+        --_bg-hover: rgba(255, 255, 255, 0.055);
+        --_bg-selected: #282b31;
+        --_fg-primary: #eceef1;
+        --_fg-secondary: #9ca3af;
+        --_fg-muted: #6b7280;
+        --_border: rgba(255, 255, 255, 0.11);
+        --_border-subtle: rgba(255, 255, 255, 0.06);
+        --_btn-primary-bg: #eceef1;
+        --_btn-primary-fg: #141517;
+        --_accent: #60a5fa;
+        --_danger: #f87171;
+        --_success: #4ade80;
+        --_warning: #fbbf24;
+      }
+    }
+    [data-theme="dark"] {
+      --_bg-primary: #141517;
+      --_bg-subtle: #1e2024;
+      --_bg-hover: rgba(255, 255, 255, 0.055);
+      --_bg-selected: #282b31;
+      --_fg-primary: #eceef1;
+      --_fg-secondary: #9ca3af;
+      --_fg-muted: #6b7280;
+      --_border: rgba(255, 255, 255, 0.11);
+      --_border-subtle: rgba(255, 255, 255, 0.06);
+      --_btn-primary-bg: #eceef1;
+      --_btn-primary-fg: #141517;
+      --_accent: #60a5fa;
+      --_danger: #f87171;
+      --_success: #4ade80;
+      --_warning: #fbbf24;
+    }
+    [data-theme="light"] {
+      --_bg-primary: #ffffff;
+      --_bg-subtle: #f5f6f8;
+      --_bg-hover: rgba(15, 23, 42, 0.045);
+      --_bg-selected: #eceef1;
+      --_fg-primary: #2c3038;
+      --_fg-secondary: #6b7280;
+      --_fg-muted: #9ca3af;
+      --_border: rgba(15, 23, 42, 0.10);
+      --_border-subtle: rgba(15, 23, 42, 0.06);
+      --_btn-primary-bg: #2c3038;
+      --_btn-primary-fg: #ffffff;
+      --_accent: #3b82f6;
+      --_danger: #dc2626;
+      --_success: #16a34a;
+      --_warning: #b45309;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--fg-primary);
+      font-family: var(--ui-font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    #card-root {
+      padding: 2px 0;
+    }
+    .inline-card {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg-primary);
+    }
+    .card-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-inline-size: 0;
+    }
+    .card-main {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-inline-size: 0;
+      flex: 1;
+    }
+    .state-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--fg-muted);
+    }
+    .state-dot.is-running,
+    .state-dot.is-starting {
+      background: var(--success);
+    }
+    .state-dot.is-proposed {
+      background: var(--warning);
+    }
+    .state-dot.is-failed {
+      background: var(--error-text);
+    }
+    .card-title {
+      font-weight: 500;
+      color: var(--fg-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-inline-size: 0;
+    }
+    .state-tag {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--bg-secondary);
+      color: var(--fg-secondary);
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .state-tag.is-running,
+    .state-tag.is-starting {
+      color: var(--success);
+    }
+    .state-tag.is-proposed {
+      color: var(--warning);
+    }
+    .state-tag.is-failed {
+      color: var(--error-text);
+    }
+    .card-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 400;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+    button:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--fg-primary);
+    }
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button.primary {
+      background: var(--btn-primary-bg);
+      color: var(--btn-primary-fg);
+      font-weight: 500;
+    }
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+      background: var(--btn-primary-bg);
+      color: var(--btn-primary-fg);
+    }
+    button.danger {
+      background: color-mix(in srgb, var(--error-text) 12%, transparent);
+      color: var(--error-text);
+      font-weight: 500;
+    }
+    button.danger:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--error-text) 18%, transparent);
+      color: var(--error-text);
+    }
+    button.pin.is-pinned {
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--accent);
+      font-weight: 500;
+    }
+    .card-meta {
+      font-size: 12px;
+      color: var(--fg-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+      padding-inline-start: 14px;
+    }
+    .perm-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 2px;
+      padding: 5px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-secondary);
+    }
+    .perm-text {
+      font-size: 12px;
+      color: var(--fg-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-inline-size: 0;
+      flex: 1;
+    }
+    .card-error {
+      font-size: 12px;
+      color: var(--error-text);
+      padding-inline-start: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="card-root"></div>
+  <script>${bundledCardJs}</script>
+</body>
+</html>`;
+
+const cardOutPath = path.join(outDir, "card.html");
+fs.writeFileSync(cardOutPath, cardHtml, "utf8");
+console.log(`Built ${cardOutPath} (${Buffer.byteLength(cardHtml, "utf8")} bytes)`);

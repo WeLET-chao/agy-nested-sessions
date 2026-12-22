@@ -124,6 +124,9 @@ def install_plugin(
 
     os.makedirs(os.path.join(dest, "ui", "dist"), exist_ok=True)
     shutil.copy2(app_html, os.path.join(dest, "ui", "dist", "app.html"))
+    card_html = os.path.join(PLUGIN_SRC, "ui", "dist", "card.html")
+    if os.path.exists(card_html):
+        shutil.copy2(card_html, os.path.join(dest, "ui", "dist", "card.html"))
     return dest
 
 

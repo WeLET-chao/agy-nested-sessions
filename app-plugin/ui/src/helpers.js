@@ -673,3 +673,12 @@ export function needsArchiveConfirm(session, targets) {
   if (list.length > 1) return true;
   return list.some((t) => t && (t.state === "running" || t.state === "starting"));
 }
+
+export function shouldPollInlineCard(session, pendingPermissions = []) {
+  if (!session) return false;
+  if (session.state === "starting" || session.state === "running" || session.state === "proposed") {
+    return true;
+  }
+  const perms = Array.isArray(pendingPermissions) ? pendingPermissions : [];
+  return perms.some((p) => p && p.session_id === session.id);
+}

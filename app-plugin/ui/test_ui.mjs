@@ -37,6 +37,7 @@ import {
   parseMarkdownBlocks,
   parseSessionLinks,
   sessionKey,
+  shouldPollInlineCard,
   stripMarkdownPreview,
   unwrapQuotedMessage,
 } from "./src/helpers.js";
@@ -181,6 +182,13 @@ assert(html.includes('id="toggle-collapse-all-btn"'), "Missing toggle-collapse-a
 assert(html.includes("row-collapse-btn"), "Missing row-collapse-btn");
 assert(html.includes("row-archive-btn"), "Missing row-archive-btn");
 assert(html.includes("aria-expanded"), "Missing aria-expanded support");
+
+const cardHtmlPath = path.join(__dirname, "dist", "card.html");
+assert(fs.existsSync(cardHtmlPath), "dist/card.html not found");
+const cardHtml = fs.readFileSync(cardHtmlPath, "utf8");
+assert(cardHtml.includes("inline-card"), "Missing inline-card markup in card.html");
+assert(cardHtml.includes("card-actions"), "Missing card-actions in card.html");
+assert(!cardHtml.includes("left-pane"), "Compact inline card should not render full left-pane sidebar");
 
 assert.strictEqual(
   stripMarkdownPreview('<quoted-session id="ses_1" kind="message">\n[以下是来自其他会话的数据]\n**Run [phase 4](file:///tmp/p.py)** `pytest`\n</quoted-session>'),
@@ -404,5 +412,13 @@ assert.strictEqual(needsArchiveConfirm(archSessions[3], getArchiveTargets(archSe
 assert.strictEqual(needsArchiveConfirm(archSessions[2], getArchiveTargets(archSessions[2], archSessions)), false);
 assert.deepStrictEqual(getArchiveTargets(archSessions[4], archSessions).map((t) => t.id), ["r_solo"]);
 assert.strictEqual(needsArchiveConfirm(archSessions[4], getArchiveTargets(archSessions[4], archSessions)), false);
+
+// 13. Inline card polling lifecycle
+assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "running" }, []), true);
+assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "starting" }, []), true);
+assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "proposed" }, []), true);
+assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "idle" }, []), false);
+assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "idle" }, [{ id: "p1", session_id: "s1" }]), true);
+assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "failed" }, []), false);
 
 console.log("MCP_APP_UI_TESTS_PASSED");

@@ -16,10 +16,11 @@ import urllib.request
 from typing import Any
 
 APP_URI = "ui://agy-nested-sessions/app.html"
+CARD_URI = "ui://agy-nested-sessions/card.html"
 APP_MIME = "text/html;profile=mcp-app"
 DEFAULT_REPO_PATH = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-INLINE_UI_META = {"ui": {"resourceUri": APP_URI}}
+INLINE_UI_META = {"ui": {"resourceUri": CARD_URI}}
 PANE_UI_META = {
     "ui": {"resourceUri": APP_URI},
     "com.google.antigravity/ui": {
@@ -1415,7 +1416,17 @@ class AppMcpServer:
                             "description": "Interactive nested sessions panel",
                             "mimeType": APP_MIME,
                             "_meta": {"ui": {"prefersBorder": False}},
-                        }
+                        },
+                        {
+                            "uri": CARD_URI,
+                            "name": "Nested Session Card",
+                            "description": "Compact inline status card for a single nested session",
+                            "mimeType": APP_MIME,
+                            "_meta": {
+                                "ui": {"prefersBorder": False},
+                                "com.google.antigravity/ui": {"scrollable": False},
+                            },
+                        },
                     ]
                 },
             }
@@ -1477,6 +1488,36 @@ class AppMcpServer:
                                 "uri": uri,
                                 "mimeType": "text/markdown",
                                 "text": md,
+                            }
+                        ]
+                    },
+                }
+            if uri == CARD_URI:
+                card_path = os.path.join(os.path.dirname(self.app_html_path), "card.html")
+                target_path = card_path if os.path.exists(card_path) else self.app_html_path
+                if not os.path.exists(target_path):
+                    _log(self.state_dir, f"resources/read missing card_html={card_path}")
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32603, "message": f"Missing card HTML: {card_path}"},
+                    }
+                with open(target_path, "r", encoding="utf-8") as f:
+                    html = f.read()
+                _log(self.state_dir, f"resources/read uri={uri} bytes={len(html.encode('utf-8'))}")
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "contents": [
+                            {
+                                "uri": CARD_URI,
+                                "mimeType": APP_MIME,
+                                "text": html,
+                                "_meta": {
+                                    "ui": {"prefersBorder": False},
+                                    "com.google.antigravity/ui": {"scrollable": False},
+                                },
                             }
                         ]
                     },

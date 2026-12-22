@@ -402,9 +402,11 @@ class TestAntigravityAppPlugin(unittest.TestCase):
 
             res_list = rpc_call(proc, 2, "resources/list", {})
             resources = res_list["result"]["resources"]
-            self.assertEqual(len(resources), 1)
+            self.assertEqual(len(resources), 2)
             self.assertEqual(resources[0]["uri"], "ui://agy-nested-sessions/app.html")
             self.assertEqual(resources[0]["mimeType"], "text/html;profile=mcp-app")
+            self.assertEqual(resources[1]["uri"], "ui://agy-nested-sessions/card.html")
+            self.assertEqual(resources[1]["mimeType"], "text/html;profile=mcp-app")
 
             res_read = rpc_call(proc, 3, "resources/read", {"uri": "ui://agy-nested-sessions/app.html"})
             content0 = res_read["result"]["contents"][0]
@@ -1312,6 +1314,30 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
 
         parsed = cli.build_parser().parse_args(["host", "--max-concurrent-children", "12"])
         self.assertEqual(parsed.max_concurrent_children, 12)
+
+    def test_inline_card_resource_and_start_session_binding(self) -> None:
+        mod = self._load_module("app_mcp_server_card_test", os.path.join("app-plugin", "server", "app_mcp_server.py"))
+        app_html = os.path.join(PKG_ROOT, "app-plugin", "ui", "dist", "app.html")
+        srv = mod.AppMcpServer(state_dir=self.state_dir, repo_path=PKG_ROOT, app_html_path=app_html)
+
+        tools_resp = srv.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        assert tools_resp is not None
+        tools_by_name = {t["name"]: t for t in tools_resp["result"]["tools"]}
+        self.assertEqual(tools_by_name["start_session"]["_meta"]["ui"]["resourceUri"], mod.CARD_URI)
+        self.assertEqual(tools_by_name["open_sessions_panel"]["_meta"]["ui"]["resourceUri"], mod.APP_URI)
+
+        res_list = srv.handle_request({"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {}})
+        assert res_list is not None
+        uris = [r["uri"] for r in res_list["result"]["resources"]]
+        self.assertIn(mod.APP_URI, uris)
+        self.assertIn(mod.CARD_URI, uris)
+
+        card_read = srv.handle_request({"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": mod.CARD_URI}})
+        assert card_read is not None
+        content = card_read["result"]["contents"][0]
+        self.assertEqual(content["uri"], mod.CARD_URI)
+        self.assertEqual(content["_meta"]["com.google.antigravity/ui"]["scrollable"], False)
+        self.assertIn("inline-card", content["text"])
 
 
 if __name__ == "__main__":
