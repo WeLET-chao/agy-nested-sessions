@@ -10,17 +10,20 @@ import {
   canPinSessionRef,
   checkRelayTargetMatch,
   clampPaneWidth,
+  cleanLiveReport,
   countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
   filterByHost,
   filterNativeConversations,
   filterSessionsForTree,
+  filterTreeByQueryAndActivity,
   formatExternalTag,
   formatLocalTime,
   formatMessageRole,
   formatProjectShortcutLabel,
   formatRelayMessage,
+  formatSessionActivity,
   formatSessionRefContext,
   formatSessionState,
   formatShortPath,
@@ -38,6 +41,7 @@ import {
   parseSessionLinks,
   sessionKey,
   shouldPollInlineCard,
+  sortSessionTreeRoots,
   stripMarkdownPreview,
   unwrapQuotedMessage,
 } from "./src/helpers.js";
@@ -182,6 +186,11 @@ assert(html.includes('id="toggle-collapse-all-btn"'), "Missing toggle-collapse-a
 assert(html.includes("row-collapse-btn"), "Missing row-collapse-btn");
 assert(html.includes("row-archive-btn"), "Missing row-archive-btn");
 assert(html.includes("aria-expanded"), "Missing aria-expanded support");
+assert(html.includes('id="toggle-left-pane-btn"'), "Missing toggle-left-pane-btn");
+assert(html.includes('id="toggle-right-pane-btn"'), "Missing toggle-right-pane-btn");
+assert(html.includes('id="session-search-input"'), "Missing session-search-input");
+assert(html.includes('id="filter-active-btn"'), "Missing filter-active-btn");
+assert(html.includes("@container left-pane"), "Missing left-pane container query");
 
 const cardHtmlPath = path.join(__dirname, "dist", "card.html");
 assert(fs.existsSync(cardHtmlPath), "dist/card.html not found");
@@ -420,5 +429,37 @@ assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "proposed" }, []), tr
 assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "idle" }, []), false);
 assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "idle" }, [{ id: "p1", session_id: "s1" }]), true);
 assert.strictEqual(shouldPollInlineCard({ id: "s1", state: "failed" }, []), false);
+
+// 14. Overview report cleaning, activity staleness, root priority & tree filter
+const pyCmd = cleanLiveReport("执行中: /home/dev/proj/.venv/bin/python - <<'EOF'\nimport json\nprint(1)\nEOF");
+assert.strictEqual(pyCmd.isCommand, true);
+assert.strictEqual(pyCmd.text, "执行中: python (inline script)");
+const plainRep = cleanLiveReport("Completed phase 1\nAll tests passed");
+assert.strictEqual(plainRep.isCommand, false);
+assert.strictEqual(plainRep.text, "Completed phase 1 All tests passed");
+
+const actNowMs = 1_700_000_000_000;
+const staleAct = formatSessionActivity({ current_turn_id: 2, state: "running", updated_at: (actNowMs - 6 * 60_000) / 1000 }, actNowMs);
+assert.strictEqual(staleAct.stale, true);
+assert(staleAct.text.includes("第 2 轮"));
+const freshAct = formatSessionActivity({ current_turn_id: 1, state: "running", updated_at: (actNowMs - 30_000) / 1000 }, actNowMs);
+assert.strictEqual(freshAct.stale, false);
+
+const unsortedRoots = [
+  { id: "r_empty_app", acp_session_id: "external:c1", state: "idle", created_at: 300, children: [] },
+  { id: "r_idle_kids", acp_session_id: "external:c2", state: "idle", created_at: 200, children: [{ id: "c1", state: "idle", created_at: 210 }] },
+  { id: "r_running_kids", acp_session_id: "external:c3", state: "idle", created_at: 100, children: [{ id: "c2", state: "running", created_at: 110 }] },
+];
+const sortedRoots = sortSessionTreeRoots(unsortedRoots);
+assert.deepStrictEqual(sortedRoots.map((r) => r.id), ["r_running_kids", "r_idle_kids", "r_empty_app"]);
+
+const activeOnlyRes = filterTreeByQueryAndActivity(sortedRoots, { activeOnly: true });
+assert.deepStrictEqual(activeOnlyRes.map((r) => r.id), ["r_running_kids"]);
+const qRes = filterTreeByQueryAndActivity(
+  [{ id: "r1", title: "Alpha", state: "idle", children: [{ id: "c1", title: "Fix routing", state: "idle", worktree: { branch: "feat/routing" } }] }],
+  { query: "routing" }
+);
+assert.strictEqual(qRes.length, 1);
+assert.strictEqual(qRes[0].children.length, 1);
 
 console.log("MCP_APP_UI_TESTS_PASSED");

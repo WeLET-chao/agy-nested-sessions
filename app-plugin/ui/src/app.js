@@ -15,15 +15,18 @@ import {
   canPinSessionRef,
   checkRelayTargetMatch,
   clampPaneWidth,
+  cleanLiveReport,
   countActiveHostSessions,
   createActionQueue,
   extractExternalConvId,
   filterByHost,
   filterNativeConversations,
+  filterTreeByQueryAndActivity,
   formatLocalTime,
   formatMessageRole,
   formatProjectShortcutLabel,
   formatRelayMessage,
+  formatSessionActivity,
   formatSessionRefContext,
   formatSessionState,
   formatShortPath,
@@ -40,10 +43,30 @@ import {
   parseMarkdownBlocks,
   parseSessionLinks,
   sessionKey,
+  sortSessionTreeRoots,
   unwrapQuotedMessage,
 } from "./helpers.js";
 
 const COLLAPSED_ROOTS_STORAGE_KEY = "agy.nestedSessions.collapsedRoots";
+const PANE_LAYOUT_STORAGE_KEY = "agy.nestedSessions.paneLayout";
+
+function loadPaneLayout() {
+  try {
+    const v = window.localStorage.getItem(PANE_LAYOUT_STORAGE_KEY);
+    if (v === "left-only" || v === "right-only" || v === "both") return v;
+  } catch {
+    // Ignore storage read errors
+  }
+  return "both";
+}
+
+function savePaneLayout(layout) {
+  try {
+    window.localStorage.setItem(PANE_LAYOUT_STORAGE_KEY, layout);
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 function loadCollapsedRootKeys() {
   try {
@@ -82,6 +105,9 @@ const state = {
   selectedSessionId: null,
   transcript: [],
   showArchived: false,
+  sessionSearchQuery: "",
+  activeOnlyFilter: false,
+  paneLayout: loadPaneLayout(), // "both" | "left-only" | "right-only"
   rightMode: "detail", // "detail" | "create" | "existing"
   existingTab: "native", // "native" | "acp"
   projects: [],
@@ -480,12 +506,12 @@ function createSvgIcon(kind) {
   } else if (kind === "collapse-all") {
     svg.setAttribute("class", "ico-sm");
     const p1 = document.createElementNS(ns, "path");
-    p1.setAttribute("d", "M4.5 3.5L8 7l3.5-3.5M4.5 12.5L8 9l3.5 3.5");
+    p1.setAttribute("d", "M2.5 8h11M5.5 3.2L8 5.7l2.5-2.5M5.5 12.8L8 10.3l2.5 2.5");
     svg.appendChild(p1);
   } else if (kind === "expand-all") {
     svg.setAttribute("class", "ico-sm");
     const p1 = document.createElementNS(ns, "path");
-    p1.setAttribute("d", "M4.5 6.5L8 3l3.5 3.5M4.5 9.5L8 13l3.5-3.5");
+    p1.setAttribute("d", "M2.5 8h11M5.5 5.2L8 2.7l2.5 2.5M5.5 10.8L8 13.3l2.5-2.5");
     svg.appendChild(p1);
   }
   return svg;
@@ -940,6 +966,13 @@ function makeSessionRow(s, isChild, opts = {}) {
     (isSelected ? " selected" : "");
   btn.title = `${displayTitle} (#${s.id})${s.is_remote ? ` [${s.host_label || rowHost}]` : ""}${s.cwd ? `\n${s.cwd}` : ""}`;
   btn.addEventListener("click", () => selectSession(s.id, rowHost));
+  btn.addEventListener("dblclick", () => {
+    if (state.paneLayout === "left-only") {
+      state.paneLayout = "both";
+      savePaneLayout("both");
+    }
+    selectSession(s.id, rowHost);
+  });
   btn.addEventListener("keydown", (e) => {
     if (e.target !== btn) return;
     if (e.key === "Enter" || e.key === " ") {
@@ -1061,13 +1094,14 @@ function makeSessionRow(s, isChild, opts = {}) {
     stateEl.textContent = "App";
   } else {
     stateEl.className = `state-pill is-${s.state}`;
-    if (s.state === "running") {
-      const dot = document.createElement("span");
-      dot.className = "state-dot is-running";
-      stateEl.appendChild(dot);
-    }
+    const dot = document.createElement("span");
+    dot.className = `state-dot is-${s.state}`;
+    stateEl.appendChild(dot);
     const label = formatSessionState(s.state, false);
-    stateEl.appendChild(document.createTextNode(ext && isChild ? `App·${label}` : label));
+    const lblSpan = document.createElement("span");
+    lblSpan.className = "state-label";
+    lblSpan.textContent = ext && isChild ? `App·${label}` : label;
+    stateEl.appendChild(lblSpan);
   }
   rightWrap.appendChild(stateEl);
   top.append(titleWrap, rightWrap);
@@ -1445,7 +1479,30 @@ function render() {
   createBtn.disabled = actionQueue.isBusy();
   existingBtn.className = "toolbar-btn" + (state.rightMode === "existing" ? " is-active" : "");
   createBtn.className = "toolbar-btn" + (state.rightMode === "create" ? " is-active" : "");
-  wsEl.className = state.rightMode === "detail" && !state.dirPickerOpen ? "workspace" : "workspace narrow-hide-left";
+  const effectiveLayout =
+    state.rightMode !== "detail" || state.dirPickerOpen ? "both" : state.paneLayout;
+  const wsClasses = ["workspace"];
+  if (state.rightMode !== "detail" || state.dirPickerOpen) wsClasses.push("narrow-hide-left");
+  if (effectiveLayout === "left-only") wsClasses.push("pane-left-only");
+  if (effectiveLayout === "right-only") wsClasses.push("pane-right-only");
+  wsEl.className = wsClasses.join(" ");
+
+  const toggleLeftBtn = document.getElementById("toggle-left-pane-btn");
+  const toggleRightBtn = document.getElementById("toggle-right-pane-btn");
+  if (toggleLeftBtn) {
+    const leftHidden = effectiveLayout === "right-only";
+    toggleLeftBtn.classList.toggle("is-active", leftHidden);
+    toggleLeftBtn.setAttribute("aria-pressed", String(leftHidden));
+    toggleLeftBtn.setAttribute("aria-label", leftHidden ? "展开会话列表" : "收起会话列表");
+    toggleLeftBtn.title = leftHidden ? "展开会话列表" : "收起会话列表（全宽看详情）";
+  }
+  if (toggleRightBtn) {
+    const rightHidden = effectiveLayout === "left-only";
+    toggleRightBtn.classList.toggle("is-active", rightHidden);
+    toggleRightBtn.setAttribute("aria-pressed", String(rightHidden));
+    toggleRightBtn.setAttribute("aria-label", rightHidden ? "展开详情面板" : "收起详情面板");
+    toggleRightBtn.title = rightHidden ? "展开右侧详情" : "收起右侧详情（仅看会话列表）";
+  }
 
   const errBox = document.getElementById("error-box");
   if (state.error) {
@@ -1482,7 +1539,21 @@ function render() {
   const listEl = document.getElementById("session-list");
   listEl.textContent = "";
   const scopedSessions = filterByHost(state.sessions, state.activeHostFilter);
-  const tree = buildSessionTree(scopedSessions, state.showArchived);
+  const fullTree = sortSessionTreeRoots(buildSessionTree(scopedSessions, state.showArchived));
+  const runningInScope = scopedSessions.filter(
+    (s) => s && (s.state === "running" || s.state === "starting" || s.state === "proposed")
+  ).length;
+  const activeFilterBtn = document.getElementById("filter-active-btn");
+  if (activeFilterBtn) {
+    activeFilterBtn.hidden = runningInScope === 0 && !state.activeOnlyFilter;
+    activeFilterBtn.classList.toggle("is-active", state.activeOnlyFilter);
+    activeFilterBtn.setAttribute("aria-pressed", String(state.activeOnlyFilter));
+    activeFilterBtn.textContent = runningInScope > 0 ? `运行中 (${runningInScope})` : "运行中";
+  }
+  const tree = filterTreeByQueryAndActivity(fullTree, {
+    query: state.sessionSearchQuery,
+    activeOnly: state.activeOnlyFilter,
+  });
 
   const collapseAllBtn = document.getElementById("toggle-collapse-all-btn");
   if (collapseAllBtn) {
@@ -1642,7 +1713,7 @@ function render() {
       )
     : [];
   const txKey = showKidCards
-    ? `ext:${selHostId}:${selected.id}|${kids.map((k) => `${k.id}:${k.state}:${(k.worktree && k.worktree.branch) || ""}:${(k.last_report || "").length}`).join(",")}`
+    ? `ext:${selHostId}:${selected.id}|${kids.map((k) => `${k.id}:${k.state}:${k.current_turn_id || 0}:${Math.floor((k.updated_at || 0) / 30)}:${(k.worktree && k.worktree.branch) || ""}:${(k.last_report || "").length}`).join(",")}|pin:${state.pinnedRefSessionId || ""}`
     : `ev:${selHostId}:${selected.id}|${events.map((e) => `${e.id || ""}:${e.turn_id || ""}:${e.role || ""}:${String(e.text || "").length}:${String(e.text || "").slice(-24)}`).join("|")}`;
 
   if (txKey !== state.lastTranscriptKey) {
@@ -1651,27 +1722,121 @@ function render() {
 
     if (showKidCards) {
       if (kids.length > 0) {
+        const runningKids = kids.filter((k) => k.state === "running" || k.state === "starting").length;
+        const proposedKids = kids.filter((k) => k.state === "proposed").length;
+        const idleKids = kids.length - runningKids - proposedKids;
+        const statParts = [];
+        if (runningKids > 0) statParts.push(`${runningKids} 运行中`);
+        if (proposedKids > 0) statParts.push(`${proposedKids} 待确认`);
+        if (idleKids > 0) statParts.push(`${idleKids} 空闲/已完成`);
+        const statsEl = document.createElement("div");
+        statsEl.className = "overview-stats";
+        statsEl.textContent = `${kids.length} 个子会话 · ${statParts.join(" · ")}`;
+        txEl.appendChild(statsEl);
+
         const wrap = document.createElement("div");
         wrap.className = "child-summary-list";
         for (const kid of kids) {
-          const card = document.createElement("button");
-          card.type = "button";
-          card.className = "child-summary-card";
-          card.addEventListener("click", () => selectSession(kid.id, kid.host_id || selHostId));
+          const kidHost = kid.host_id || selHostId;
+          const card = document.createElement("div");
+          card.setAttribute("role", "button");
+          card.tabIndex = 0;
+          card.className = "overview-card";
+          card.addEventListener("click", () => selectSession(kid.id, kidHost));
+          card.addEventListener("keydown", (e) => {
+            if (e.target !== card) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              selectSession(kid.id, kidHost);
+            }
+          });
+
           const kh = document.createElement("div");
-          kh.className = "row-top";
+          kh.className = "overview-card-head";
           const kt = document.createElement("span");
-          kt.className = "row-title";
+          kt.className = "overview-card-title";
           kt.textContent = resolveDisplayTitle(kid);
+          kt.title = resolveDisplayTitle(kid);
+
+          const kRight = document.createElement("span");
+          kRight.className = "overview-card-right";
+
+          const kActs = document.createElement("span");
+          kActs.className = "overview-card-actions";
+          if (canPinSessionRef(kid, state.caps)) {
+            const isPinned = state.pinnedRefSessionId === kid.id;
+            const pBtn = document.createElement("button");
+            pBtn.type = "button";
+            pBtn.className = isPinned ? "primary" : "ghost";
+            pBtn.textContent = isPinned ? "已引用" : "引用";
+            pBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              togglePinSessionRef(kid);
+            });
+            kActs.appendChild(pBtn);
+          }
+          if (isHostOnline(kidHost) && (kid.state === "running" || kid.state === "starting")) {
+            const sBtn = document.createElement("button");
+            sBtn.type = "button";
+            sBtn.className = "danger";
+            sBtn.textContent = "停止";
+            sBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              void enqueueAction(() =>
+                callAppTool("app_cancel_session", { session_id: kid.id, host_id: kidHost })
+              );
+            });
+            kActs.appendChild(sBtn);
+          } else if (isHostOnline(kidHost)) {
+            const aBtn = document.createElement("button");
+            aBtn.type = "button";
+            aBtn.className = "ghost";
+            aBtn.textContent = "归档";
+            aBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              void enqueueAction(() =>
+                callAppTool("app_archive_session", {
+                  session_id: kid.id,
+                  host_id: kidHost,
+                  archived: true,
+                })
+              );
+            });
+            kActs.appendChild(aBtn);
+          }
+          kRight.appendChild(kActs);
+
+          const act = formatSessionActivity(kid);
+          if (act.text) {
+            const tEl = document.createElement("span");
+            tEl.className = act.stale ? "overview-time is-stale" : "overview-time";
+            tEl.textContent = act.stale ? `${act.text} · 停滞` : act.text;
+            kRight.appendChild(tEl);
+          }
+
           const ks = document.createElement("span");
           ks.className = `state-pill is-${kid.state}`;
           ks.textContent = formatSessionState(kid.state, false);
-          kh.append(kt, ks);
+          kRight.appendChild(ks);
+
+          kh.append(kt, kRight);
           card.appendChild(kh);
+
           const km = document.createElement("div");
-          km.className = "card-meta";
-          const kBranch = kid.worktree && kid.worktree.branch ? `${kid.worktree.branch} · ` : "";
-          km.textContent = `${kBranch}${kid.last_report || "暂无汇报"}`;
+          km.className = "overview-card-meta";
+          if (kid.worktree && kid.worktree.branch) {
+            const bChip = document.createElement("span");
+            bChip.className = "branch-chip";
+            bChip.textContent = kid.worktree.branch;
+            bChip.title = kid.worktree.branch;
+            km.appendChild(bChip);
+          }
+          const cleaned = cleanLiveReport(kid.last_report);
+          const rep = document.createElement("span");
+          rep.className = cleaned.isCommand ? "overview-report is-cmd" : "overview-report";
+          rep.textContent = cleaned.text || "暂无汇报";
+          if (cleaned.full) rep.title = cleaned.full;
+          km.appendChild(rep);
           card.appendChild(km);
           wrap.appendChild(card);
         }
@@ -1773,6 +1938,40 @@ document.getElementById("error-close-btn").addEventListener("click", () => {
   state.error = null;
   render();
 });
+
+const toggleLeftPaneBtn = document.getElementById("toggle-left-pane-btn");
+if (toggleLeftPaneBtn) {
+  toggleLeftPaneBtn.addEventListener("click", () => {
+    state.paneLayout = state.paneLayout === "right-only" ? "both" : "right-only";
+    savePaneLayout(state.paneLayout);
+    render();
+  });
+}
+
+const toggleRightPaneBtn = document.getElementById("toggle-right-pane-btn");
+if (toggleRightPaneBtn) {
+  toggleRightPaneBtn.addEventListener("click", () => {
+    state.paneLayout = state.paneLayout === "left-only" ? "both" : "left-only";
+    savePaneLayout(state.paneLayout);
+    render();
+  });
+}
+
+const sessionSearchInput = document.getElementById("session-search-input");
+if (sessionSearchInput) {
+  sessionSearchInput.addEventListener("input", (e) => {
+    state.sessionSearchQuery = String(e.target.value || "");
+    render();
+  });
+}
+
+const filterActiveBtn = document.getElementById("filter-active-btn");
+if (filterActiveBtn) {
+  filterActiveBtn.addEventListener("click", () => {
+    state.activeOnlyFilter = !state.activeOnlyFilter;
+    render();
+  });
+}
 
 document.getElementById("show-archived-cb").addEventListener("change", (e) => {
   state.showArchived = Boolean(e.target.checked);

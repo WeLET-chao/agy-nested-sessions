@@ -211,6 +211,19 @@ const html = `<!DOCTYPE html>
       flex-shrink: 0;
     }
     .dot.online { background: var(--success); }
+    .topbar-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-inline-size: 0;
+    }
+    .pane-toggle-btn {
+      display: none;
+    }
+    .pane-toggle-btn.is-active {
+      background: var(--bg-tertiary);
+      color: var(--fg-primary);
+    }
     .toolbar-actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
     button {
       display: inline-flex;
@@ -390,6 +403,9 @@ const html = `<!DOCTYPE html>
       .workspace.narrow-hide-left .right-pane { border-top: none; }
     }
     @media (min-width: 720px) {
+      .pane-toggle-btn {
+        display: inline-flex;
+      }
       .workspace {
         flex-direction: row;
         align-items: stretch;
@@ -401,6 +417,19 @@ const html = `<!DOCTYPE html>
         max-height: none;
         overflow-y: auto;
         overscroll-behavior: contain;
+        container: left-pane / inline-size;
+      }
+      .workspace.pane-right-only .left-pane,
+      .workspace.pane-right-only .pane-resizer {
+        display: none;
+      }
+      .workspace.pane-left-only .right-pane,
+      .workspace.pane-left-only .pane-resizer {
+        display: none;
+      }
+      .workspace.pane-left-only .left-pane {
+        flex: 1 1 auto;
+        max-inline-size: none;
       }
       .pane-resizer {
         display: block;
@@ -946,6 +975,171 @@ const html = `<!DOCTYPE html>
     .state-pill.is-running { color: var(--success); }
     .state-pill.is-proposed { color: var(--warning); }
     .state-pill.is-failed { color: var(--error-text); }
+    .state-dot.is-starting { background: var(--success); opacity: 1; }
+    .state-dot.is-proposed { background: var(--warning); opacity: 1; }
+    .state-dot.is-failed { background: var(--error-text); opacity: 1; }
+    .state-dot.is-idle,
+    .state-dot.is-archived,
+    .state-dot.is-dismissed { display: none; }
+    @container left-pane (inline-size < 280px) {
+      .session-row .state-label {
+        display: none;
+      }
+      .session-row .state-pill.is-app {
+        display: none;
+      }
+    }
+    .session-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    .session-search-input {
+      flex: 1 1 80px;
+      min-inline-size: 0;
+      height: 26px;
+      padding: 0 8px;
+      font-size: 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-secondary);
+      color: var(--fg-primary);
+    }
+    .session-search-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      background: var(--bg-primary);
+    }
+    .filter-active-btn {
+      height: 26px;
+      padding: 0 8px;
+      font-size: 11px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-secondary);
+      color: var(--fg-secondary);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .filter-active-btn.is-active {
+      background: color-mix(in srgb, var(--success) 15%, transparent);
+      color: var(--success);
+      font-weight: 500;
+    }
+    .overview-stats {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 2px 6px;
+      font-size: 12px;
+      color: var(--fg-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .overview-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-secondary);
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .overview-card:hover {
+      background: var(--bg-hover);
+      border-color: var(--border);
+    }
+    .overview-card:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .overview-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-inline-size: 0;
+    }
+    .overview-card-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--fg-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-inline-size: 0;
+      flex: 1;
+    }
+    .overview-card-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .overview-time {
+      font-size: 11px;
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .overview-time.is-stale {
+      color: var(--warning);
+      font-weight: 500;
+    }
+    .overview-card-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      opacity: 0;
+      transition: opacity 0.12s ease;
+    }
+    .overview-card:hover .overview-card-actions,
+    .overview-card:focus-within .overview-card-actions {
+      opacity: 1;
+    }
+    .overview-card-actions button {
+      height: 22px;
+      padding: 0 7px;
+      font-size: 11px;
+    }
+    .overview-card-meta {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-inline-size: 0;
+    }
+    .branch-chip {
+      font-family: var(--ui-font-mono);
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--bg-primary);
+      border: 1px solid var(--border-subtle);
+      color: var(--fg-secondary);
+      max-inline-size: 200px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .overview-report {
+      font-size: 12px;
+      color: var(--fg-secondary);
+      min-inline-size: 0;
+      flex: 1;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      line-clamp: 2;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .overview-report.is-cmd {
+      font-family: var(--ui-font-mono);
+      font-size: 11.5px;
+      color: var(--fg-muted);
+    }
     .state-pill.is-app {
       padding: 1px 6px;
       border-radius: 4px;
@@ -1563,10 +1757,18 @@ const html = `<!DOCTYPE html>
 <body>
   <div class="app">
     <div class="topbar">
-      <button type="button" id="start-host-btn" class="status-btn" title="点击启动 SessionHost">
-        <span id="host-dot" class="dot"></span>
-        <span id="host-label">离线 · 启动</span>
-      </button>
+      <div class="topbar-left">
+        <button type="button" id="toggle-left-pane-btn" class="icon-btn pane-toggle-btn" aria-label="收起会话列表" title="收起/展开会话列表" aria-pressed="false">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg>
+        </button>
+        <button type="button" id="toggle-right-pane-btn" class="icon-btn pane-toggle-btn" aria-label="收起详情面板" title="收起/展开右侧详情" aria-pressed="false">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M10 2.5v11"/></svg>
+        </button>
+        <button type="button" id="start-host-btn" class="status-btn" title="点击启动 SessionHost">
+          <span id="host-dot" class="dot"></span>
+          <span id="host-label">离线 · 启动</span>
+        </button>
+      </div>
       <div class="toolbar-actions">
         <button type="button" id="existing-btn" class="toolbar-btn">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7M5.2 6.8L8 9.6l2.8-2.8"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>
@@ -1611,6 +1813,10 @@ const html = `<!DOCTYPE html>
               <button type="button" id="toggle-collapse-all-btn" class="section-icon-btn" aria-label="全部折叠" title="全部折叠" hidden></button>
               <label class="toggle-label"><input type="checkbox" id="show-archived-cb" />已归档</label>
             </div>
+          </div>
+          <div class="session-filter-bar">
+            <input type="search" id="session-search-input" class="session-search-input" placeholder="筛选会话或分支…" aria-label="筛选会话" />
+            <button type="button" id="filter-active-btn" class="filter-active-btn" aria-pressed="false" hidden>运行中</button>
           </div>
           <div id="session-list" class="session-tree"></div>
         </section>

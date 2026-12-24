@@ -682,3 +682,104 @@ export function shouldPollInlineCard(session, pendingPermissions = []) {
   const perms = Array.isArray(pendingPermissions) ? pendingPermissions : [];
   return perms.some((p) => p && p.session_id === session.id);
 }
+
+export function cleanLiveReport(report) {
+  const raw = String(report || "").trim();
+  if (!raw) return { text: "", isCommand: false, full: "" };
+  const cmdMatch = /^执行中[:：]\s*([\s\S]+)$/.exec(raw);
+  if (!cmdMatch) {
+    return { text: raw.replace(/\s+/g, " "), isCommand: false, full: raw };
+  }
+  const body = cmdMatch[1].replace(/\s+/g, " ").trim();
+  let summary = body;
+  if (/(?:^|\s|\/)python3?(?:\s|$)/i.test(body) && (/<<\s*['"]?EOF/i.test(body) || /\s-c\s+['"]/.test(body))) {
+    summary = "python (inline script)";
+  } else {
+    summary = body.replace(/\/(?:home|Users|root)\/[^\s'"]+?\/\.venv\/bin\/(python3?)/g, "$1");
+    if (summary.length > 96) {
+      summary = `${summary.slice(0, 95)}…`;
+    }
+  }
+  return { text: `执行中: ${summary}`, isCommand: true, full: raw };
+}
+
+export function formatSessionActivity(session, nowMs = Date.now()) {
+  if (!session) return { text: "", stale: false };
+  const parts = [];
+  const turn = Number(session.current_turn_id || 0);
+  if (turn > 0) parts.push(`第 ${turn} 轮`);
+  const tsRaw = Number(session.updated_at || session.created_at || 0);
+  let stale = false;
+  if (tsRaw > 0) {
+    const ms = tsRaw > 1e12 ? tsRaw : tsRaw * 1000;
+    const diff = Math.max(0, nowMs - ms);
+    if (session.state === "running" && diff >= 5 * 60_000) {
+      stale = true;
+    }
+    parts.push(formatLocalTime(tsRaw, nowMs));
+  }
+  return { text: parts.join(" · "), stale };
+}
+
+export function sortSessionTreeRoots(tree) {
+  const roots = Array.isArray(tree) ? tree.slice() : [];
+  const isActiveState = (st) => st === "running" || st === "starting" || st === "proposed";
+  const priorityOf = (r) => {
+    if (isActiveState(r.state) || (r.children || []).some((c) => isActiveState(c.state))) return 2;
+    if ((r.children || []).length > 0 || !isExternalRoot(r)) return 1;
+    return 0;
+  };
+  const latestTsOf = (r) => {
+    let best = Number(r.updated_at || r.created_at || 0);
+    for (const c of r.children || []) {
+      const ct = Number(c.updated_at || c.created_at || 0);
+      if (ct > best) best = ct;
+    }
+    return best;
+  };
+  roots.sort((a, b) => {
+    const dp = priorityOf(b) - priorityOf(a);
+    if (dp !== 0) return dp;
+    const dt = latestTsOf(b) - latestTsOf(a);
+    if (dt !== 0) return dt;
+    return String(b.id).localeCompare(String(a.id));
+  });
+  return roots;
+}
+
+export function filterTreeByQueryAndActivity(tree, { query = "", activeOnly = false } = {}) {
+  const roots = Array.isArray(tree) ? tree : [];
+  const q = String(query || "").trim().toLowerCase();
+  const isActive = (s) => s && (s.state === "running" || s.state === "starting" || s.state === "proposed");
+  const matchesQuery = (s) => {
+    if (!q) return true;
+    const hay = [
+      s.title,
+      s.id,
+      s.name,
+      s.worktree && s.worktree.branch,
+      s.last_report,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  };
+
+  const out = [];
+  for (const r of roots) {
+    const kids = Array.isArray(r.children) ? r.children : [];
+    const rootMatchesQ = matchesQuery(r);
+    const filteredKids = kids.filter((k) => {
+      if (activeOnly && !isActive(k)) return false;
+      return rootMatchesQ || matchesQuery(k);
+    });
+    const keepRoot = activeOnly
+      ? isActive(r) || filteredKids.length > 0
+      : rootMatchesQ || filteredKids.length > 0;
+    if (!keepRoot) continue;
+    if (q && !rootMatchesQ && filteredKids.length === 0) continue;
+    out.push({ ...r, children: filteredKids });
+  }
+  return out;
+}
