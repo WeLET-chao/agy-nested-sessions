@@ -595,6 +595,25 @@ def build_tools() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "archive_session",
+            "description": (
+                "Archive an idle/finished/failed child session (or restore an archived one with archived=false). "
+                "Reversible and lossless: keeps git worktree, branch, and transcript, while immediately freeing its idle ACP process. "
+                "Refuses to archive currently running/starting sessions. Pair with list_sessions(linked=true) to tidy up merged or completed child sessions."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "Target session_id or unique short name"},
+                    "archived": {"type": "boolean", "default": True},
+                    "reason": {"type": "string", "description": "Optional brief reason (e.g. 'merged into main')"},
+                    "caller_id": {"type": "string"},
+                    "conversation_id": {"type": "string"},
+                },
+                "required": ["id"],
+            },
+        },
+        {
             "name": "wrap_up",
             "description": "Record a structured end-of-turn recap for a session.",
             "inputSchema": {
@@ -1349,7 +1368,16 @@ class AppMcpServer:
             return self._ok_result(res.get("branch") or "status", res)
 
         # Model-facing SPEC §4 tools
-        if name in ("start_session", "send_message", "list_sessions", "get_session", "read_transcript", "dismiss_task", "wrap_up"):
+        if name in (
+            "start_session",
+            "send_message",
+            "list_sessions",
+            "get_session",
+            "read_transcript",
+            "dismiss_task",
+            "archive_session",
+            "wrap_up",
+        ):
             info = ensure_host_running(self.state_dir, self.repo_path)
             forward_args = dict(args)
             req_cid = str(

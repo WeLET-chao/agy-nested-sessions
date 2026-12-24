@@ -787,6 +787,8 @@ class SessionHost:
             return self._tool_read_transcript(caller_id, args)
         if tool == "dismiss_task":
             return self._tool_dismiss_task(caller_id, args)
+        if tool == "archive_session":
+            return self._tool_archive_session(caller_id, args)
         if tool == "wrap_up":
             return self._tool_wrap_up(caller_id, args)
         raise RegistryError(f"Unknown tool: {tool}")
@@ -1039,6 +1041,36 @@ class SessionHost:
         if not withdrawn:
             res["why"] = why
         return res
+
+    def _tool_archive_session(self, caller_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        ref = str(args.get("id") or args.get("session_id") or "").strip()
+        if not ref:
+            raise RegistryError("archive_session requires 'id'")
+        archived = bool(args.get("archived", True))
+        reason = str(args.get("reason") or "").strip()
+        target = self.registry.resolve_session_ref(ref)
+        if target is None:
+            raise RegistryError(f"Session not found: {ref}")
+        if archived:
+            if target["id"] == caller_id:
+                raise RegistryError("Cannot archive the current caller session itself")
+            if target["state"] in ("running", "starting"):
+                raise RegistryError(
+                    f"Refusing to archive active session {target['id']} in state '{target['state']}'; "
+                    "wait until it is idle or ask the user to stop it first"
+                )
+        updated = self.archive_session(target["id"], archived=archived)
+        _host_log(
+            f"archive_session caller={caller_id} target={updated['id']} "
+            f"archived={archived} state={updated['state']}" + (f" reason={reason!r}" if reason else "")
+        )
+        return {
+            "session_id": updated["id"],
+            "name": updated["name"],
+            "title": updated["title"],
+            "state": updated["state"],
+            "archived": updated["state"] == "archived",
+        }
 
     def _tool_wrap_up(self, caller_id: str, args: dict[str, Any]) -> dict[str, Any]:
         sess = self.registry.get_session(caller_id)

@@ -1,6 +1,6 @@
 ---
 name: nested-sessions
-description: Use the Antigravity Nested Sessions MCP App (open_sessions_panel) and session tools (start_session, send_message, list_sessions, get_session, read_transcript, dismiss_task, wrap_up) to inspect or coordinate isolated git-worktree child sessions and relay child updates.
+description: Use the Antigravity Nested Sessions MCP App (open_sessions_panel) and session tools (start_session, send_message, list_sessions, get_session, read_transcript, dismiss_task, archive_session, wrap_up) to inspect or coordinate isolated git-worktree child sessions and relay child updates.
 ---
 
 # Nested Sessions Workflow
@@ -24,6 +24,7 @@ description: Use the Antigravity Nested Sessions MCP App (open_sessions_panel) a
 - In native App conversations, leave `caller_id` empty and pass `conversation_id` on both `start_session` and `open_sessions_panel` so the child attaches under this conversation's group and relay cards automatically verify the active target window.
 - Use `send_message` to deliver follow-up messages to running/idle child sessions; always quote the user's exact approval words when relaying permissions.
 - Use `list_sessions`, `get_session`, and `read_transcript` to verify child status and output before reporting to the user; use `dismiss_task` to withdraw an obsolete proposal.
+- **Periodic cleanup with `archive_session`**: after a child branch is merged into `main` or the user confirms a child task is complete/abandoned and the child is `idle`/`failed`, call `archive_session(id=..., reason=...)` to archive it and immediately free its idle ACP process (reversible; worktree and transcript stay intact). Periodically check `list_sessions(linked=true)` before starting a new milestone to tidy up finished children, and never archive `running`/`starting` or unmerged sessions without user confirmation.
 
 ## 3. Quick Parameter Reference
 - `start_session`: required `title` (<=60 chars), `initiation` (`user_asked` | `offer` | `own_initiative`); optional `prompt`, `cwd`, `isolation` (`worktree` default, requires Git repo >=1 commit | `shared`), `context` (`fresh` default | `fork`), `branch_name`, `base_branch`, `model`, `conversation_id` (native App conversations; omit `caller_id`). Returns `session_id`, `name`, `status`, `cwd`, `worktree_path`, `branch`, `root_id`.
@@ -33,6 +34,7 @@ description: Use the Antigravity Nested Sessions MCP App (open_sessions_panel) a
 - `get_session`: optional `id` (`"self"` default).
 - `read_transcript`: required `id`; optional `before`, `limit` (40).
 - `dismiss_task`: required `proposal_id`; optional `reason`.
+- `archive_session`: required `id` (`session_id` or unique `name`); optional `archived` (`true` default, `false` to restore), `reason`. Refuses `running`/`starting` sessions.
 - `wrap_up`: required `recap`; optional `ask`, `actions`, `conversation_id` (pass in spawned native child conversations).
 
 ## 4. Native Left-Sidebar Child Mode (`spawn-native-child`)

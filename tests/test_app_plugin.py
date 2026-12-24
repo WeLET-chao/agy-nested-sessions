@@ -1392,6 +1392,64 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
         finally:
             host.shutdown()
 
+    def test_model_archive_session_tool_and_running_guard(self) -> None:
+        created_runtimes: list[FakeRuntime] = []
+
+        def rt_factory(sess: dict[str, Any]) -> FakeRuntime:
+            rt = FakeRuntime(sess["id"])
+            created_runtimes.append(rt)
+            return rt
+
+        host = SessionHost(
+            db_path=os.path.join(self.state_dir, "archive_tool.db"),
+            worktree_root=os.path.join(self.state_dir, "wt"),
+            runtime_factory=rt_factory,
+            expose_mcp=False,
+        )
+        try:
+            root = host.create_root_session(title="Coord Root", cwd=self.repo_dir, prompt="ready")
+            wait_until(lambda: host.registry.get_session(root["id"])["state"] == "idle", timeout=5.0)
+            child = host.call_tool(
+                root["id"],
+                "start_session",
+                {"title": "Merged Worker", "initiation": "user_asked", "isolation": "shared", "prompt": "done"},
+            )
+            cid = child["session_id"]
+            wait_until(lambda: host.registry.get_session(cid)["state"] == "idle", timeout=5.0)
+
+            # Cannot archive self
+            with self.assertRaises(RegistryError):
+                host.call_tool(root["id"], "archive_session", {"id": root["id"]})
+
+            # Cannot archive a running session
+            host.registry.update_session(cid, state="running")
+            with self.assertRaises(RegistryError):
+                host.call_tool(root["id"], "archive_session", {"id": cid})
+
+            # Idle session archives cleanly and hibernates its runtime
+            host.registry.update_session(cid, state="idle")
+            res = host.call_tool(root["id"], "archive_session", {"id": cid, "reason": "merged into main"})
+            self.assertTrue(res["archived"])
+            self.assertEqual(res["state"], "archived")
+            child_rt = [rt for rt in created_runtimes if rt.session_id == cid][0]
+            self.assertTrue(child_rt.closed)
+
+            # Restore works
+            restored = host.call_tool(root["id"], "archive_session", {"id": cid, "archived": False})
+            self.assertFalse(restored["archived"])
+            self.assertEqual(restored["state"], "idle")
+
+            # Exposed in MCP tools/list
+            mod = self._load_module("app_mcp_server_arch_test", os.path.join("app-plugin", "server", "app_mcp_server.py"))
+            app_html = os.path.join(PKG_ROOT, "app-plugin", "ui", "dist", "app.html")
+            srv = mod.AppMcpServer(state_dir=self.state_dir, repo_path=PKG_ROOT, app_html_path=app_html)
+            tools_resp = srv.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+            assert tools_resp is not None
+            names = {t["name"] for t in tools_resp["result"]["tools"]}
+            self.assertIn("archive_session", names)
+        finally:
+            host.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

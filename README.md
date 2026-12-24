@@ -115,7 +115,7 @@ python3 -m agy_sessions.cli fork-native <conversation_id> --cwd /path/to/repo --
 python3 -m agy_sessions.cli spawn-native-child --title "Short Title" --cwd /path/to/repo --prompt "..."
 ```
 
-### 给 Agent 暴露的 MCP 工具（8 个）
+### 给 Agent 暴露的 MCP 工具（9 个）
 
 | 工具 | 作用 |
 | --- | --- |
@@ -126,6 +126,7 @@ python3 -m agy_sessions.cli spawn-native-child --title "Short Title" --cwd /path
 | `get_session` | 获取单个会话元数据（支持 `"self"`） |
 | `read_transcript` | 分页读取会话对话记录（Host 托管会话或原生左侧栏子会话只读记录），自动包裹 `<quoted-session>` 防注入标记 |
 | `dismiss_task` | 撤回尚未被用户打开的 `proposed` 提议卡片 |
+| `archive_session` | 归档已结束/空闲的子会话（或 `archived=false` 恢复），可逆无损并立即释放空闲 ACP 进程；默认拒绝归档运行中会话 |
 | `wrap_up` | 子会话每轮结束前提交简明 `recap`（生成父会话通知与 UI 状态摘要） |
 
 ---
