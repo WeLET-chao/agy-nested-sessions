@@ -1447,6 +1447,19 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
             assert tools_resp is not None
             names = {t["name"] for t in tools_resp["result"]["tools"]}
             self.assertIn("archive_session", names)
+
+            # Read-only / management tools from a brand-new conversation must NOT create empty external roots
+            port = host.start_http_server()
+            with open(os.path.join(self.state_dir, "host.json"), "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "port": port, "token": host.token, "db": os.path.join(self.state_dir, "archive_tool.db")}, f)
+            before_ids = {s["id"] for s in host.registry.list_sessions()}
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_CONVERSATION_ID": "conv-readonly-probe-999"}):
+                srv._handle_tool_call("list_sessions", {"linked": False})
+                srv._handle_tool_call("get_session", {"id": cid})
+                srv._handle_tool_call("read_transcript", {"id": cid})
+                srv._handle_tool_call("archive_session", {"id": cid, "archived": True})
+            after_ids = {s["id"] for s in host.registry.list_sessions()}
+            self.assertEqual(before_ids, after_ids)
         finally:
             host.shutdown()
 

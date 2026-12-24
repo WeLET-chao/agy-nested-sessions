@@ -931,7 +931,14 @@ class AppMcpServer:
             f"AppMcpServer started state_dir={self.state_dir} ls_available={ls_ok} app_html={self.app_html_path}",
         )
 
-    def _resolve_caller_id(self, host_info: dict[str, Any], args: dict[str, Any], *, tool_name: str = "") -> str:
+    def _resolve_caller_id(
+        self,
+        host_info: dict[str, Any],
+        args: dict[str, Any],
+        *,
+        tool_name: str = "",
+        create_if_missing: bool = True,
+    ) -> str:
         caller_id = str(args.get("caller_id") or "").strip()
         if caller_id:
             return caller_id
@@ -956,6 +963,8 @@ class AppMcpServer:
                             return str(s["parent_id"])
                 except Exception:
                     pass
+        if not create_if_missing:
+            return ""
         title = "Antigravity App"
         if conv_id:
             try:
@@ -1383,7 +1392,15 @@ class AppMcpServer:
             req_cid = str(
                 forward_args.get("conversation_id") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or ""
             ).strip()
-            caller_id = self._resolve_caller_id(info, forward_args, tool_name=name)
+            needs_root = name in ("start_session", "send_message", "wrap_up") or (
+                name == "get_session" and str(forward_args.get("id") or "self").strip() == "self"
+            )
+            caller_id = self._resolve_caller_id(
+                info,
+                forward_args,
+                tool_name=name,
+                create_if_missing=needs_root,
+            )
             forward_args.pop("caller_id", None)
             forward_args.pop("conversation_id", None)
             if name == "list_sessions" and "linked" not in forward_args:
