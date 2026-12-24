@@ -721,10 +721,12 @@ export function formatSessionActivity(session, nowMs = Date.now()) {
   return { text: parts.join(" · "), stale };
 }
 
-export function sortSessionTreeRoots(tree) {
+export function sortSessionTreeRoots(tree, activeConversationId = "") {
   const roots = Array.isArray(tree) ? tree.slice() : [];
+  const activeCid = String(activeConversationId || "").trim();
   const isActiveState = (st) => st === "running" || st === "starting" || st === "proposed";
   const priorityOf = (r) => {
+    if (activeCid && !r.is_remote && extractExternalConvId(r) === activeCid) return 3;
     if (isActiveState(r.state) || (r.children || []).some((c) => isActiveState(c.state))) return 2;
     if ((r.children || []).length > 0 || !isExternalRoot(r)) return 1;
     return 0;

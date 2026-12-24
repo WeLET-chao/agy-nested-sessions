@@ -205,8 +205,17 @@ function applySnapshot(data) {
     state.selectedSessionId = focusMatched.id;
     state.selectedHostId = focusMatched.host_id || "local";
   } else if (!getSelectedSession()) {
-    const tree = buildSessionTree(filterByHost(state.sessions, state.activeHostFilter), state.showArchived);
-    const first = tree[0] || buildSessionTree(state.sessions, state.showArchived)[0] || null;
+    const tree = sortSessionTreeRoots(
+      buildSessionTree(filterByHost(state.sessions, state.activeHostFilter), state.showArchived),
+      state.activeConversationId
+    );
+    const first =
+      tree[0] ||
+      sortSessionTreeRoots(
+        buildSessionTree(state.sessions, state.showArchived),
+        state.activeConversationId
+      )[0] ||
+      null;
     state.selectedSessionId = first ? first.id : null;
     state.selectedHostId = first ? first.host_id || "local" : "local";
   }
@@ -1089,6 +1098,18 @@ function makeSessionRow(s, isChild, opts = {}) {
   }
 
   const stateEl = document.createElement("span");
+  const isCurrentConvRoot =
+    ext &&
+    !isChild &&
+    !s.is_remote &&
+    Boolean(state.activeConversationId) &&
+    extractExternalConvId(s) === state.activeConversationId;
+  if (isCurrentConvRoot) {
+    const curTag = document.createElement("span");
+    curTag.className = "current-tag";
+    curTag.textContent = "当前";
+    rightWrap.appendChild(curTag);
+  }
   if (ext && !isChild) {
     stateEl.className = "state-pill is-app";
     stateEl.textContent = "App";
@@ -1539,7 +1560,10 @@ function render() {
   const listEl = document.getElementById("session-list");
   listEl.textContent = "";
   const scopedSessions = filterByHost(state.sessions, state.activeHostFilter);
-  const fullTree = sortSessionTreeRoots(buildSessionTree(scopedSessions, state.showArchived));
+  const fullTree = sortSessionTreeRoots(
+    buildSessionTree(scopedSessions, state.showArchived),
+    state.activeConversationId
+  );
   const runningInScope = scopedSessions.filter(
     (s) => s && (s.state === "running" || s.state === "starting" || s.state === "proposed")
   ).length;

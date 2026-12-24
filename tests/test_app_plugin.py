@@ -1460,6 +1460,15 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
                 srv._handle_tool_call("archive_session", {"id": cid, "archived": True})
             after_ids = {s["id"] for s in host.registry.list_sessions()}
             self.assertEqual(before_ids, after_ids)
+
+            # Cached last conversation_id propagates to open_sessions_panel({}) and app_get_snapshot
+            srv._handle_tool_call("open_sessions_panel", {"conversation_id": "conv-active-123"})
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ANTIGRAVITY_CONVERSATION_ID", None)
+                panel_empty = srv._handle_tool_call("open_sessions_panel", {})
+                snap_res = srv._handle_tool_call("app_get_snapshot", {})
+            self.assertEqual(panel_empty["structuredContent"].get("active_conversation_id"), "conv-active-123")
+            self.assertEqual(snap_res["structuredContent"].get("active_conversation_id"), "conv-active-123")
         finally:
             host.shutdown()
 

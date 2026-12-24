@@ -547,12 +547,16 @@ def build_tools() -> list[dict[str, Any]]:
         },
         {
             "name": "list_sessions",
-            "description": "List sessions managed by SessionHost (set linked=false to list all).",
+            "description": "List sessions managed by SessionHost (set linked=true with conversation_id to list only this conversation's sessions).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "linked": {"type": "boolean", "default": False},
                     "caller_id": {"type": "string"},
+                    "conversation_id": {
+                        "type": "string",
+                        "description": "Current Antigravity conversation ID (pass when calling with linked=true in App conversations).",
+                    },
                 },
             },
         },
@@ -564,6 +568,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "properties": {
                     "id": {"type": "string", "default": "self"},
                     "caller_id": {"type": "string"},
+                    "conversation_id": {"type": "string"},
                 },
             },
         },
@@ -577,6 +582,7 @@ def build_tools() -> list[dict[str, Any]]:
                     "before": {"type": "integer"},
                     "limit": {"type": "integer", "default": 40},
                     "caller_id": {"type": "string"},
+                    "conversation_id": {"type": "string"},
                 },
                 "required": ["id"],
             },
@@ -590,6 +596,7 @@ def build_tools() -> list[dict[str, Any]]:
                     "proposal_id": {"type": "string"},
                     "reason": {"type": "string"},
                     "caller_id": {"type": "string"},
+                    "conversation_id": {"type": "string"},
                 },
                 "required": ["proposal_id"],
             },
@@ -922,6 +929,7 @@ class AppMcpServer:
         self.state_dir = os.path.abspath(os.path.expanduser(state_dir))
         self.repo_path = os.path.abspath(os.path.expanduser(repo_path))
         self.app_html_path = os.path.abspath(os.path.expanduser(app_html_path))
+        self._last_conversation_id: str = ""
         if self.repo_path not in sys.path:
             sys.path.insert(0, self.repo_path)
         self.tools = build_tools()
@@ -997,9 +1005,12 @@ class AppMcpServer:
             snap = try_get_aggregated_snapshot(self.state_dir)
             if args.get("session_id"):
                 snap["focus_session_id"] = str(args["session_id"])
-            active_cid = str(
+            explicit_cid = str(
                 args.get("conversation_id") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or ""
             ).strip()
+            if explicit_cid:
+                self._last_conversation_id = explicit_cid
+            active_cid = explicit_cid or self._last_conversation_id
             if active_cid:
                 snap["active_conversation_id"] = active_cid
             summary = (
@@ -1012,6 +1023,9 @@ class AppMcpServer:
 
         if name == "app_get_snapshot":
             snap = try_get_aggregated_snapshot(self.state_dir)
+            active_cid = str(os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or self._last_conversation_id or "").strip()
+            if active_cid:
+                snap["active_conversation_id"] = active_cid
             return self._ok_result("snapshot", snap)
 
         if name == "app_start_host":
@@ -1392,6 +1406,8 @@ class AppMcpServer:
             req_cid = str(
                 forward_args.get("conversation_id") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or ""
             ).strip()
+            if req_cid:
+                self._last_conversation_id = req_cid
             needs_root = name in ("start_session", "send_message", "wrap_up") or (
                 name == "get_session" and str(forward_args.get("id") or "self").strip() == "self"
             )

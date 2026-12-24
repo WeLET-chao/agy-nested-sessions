@@ -452,6 +452,8 @@ const unsortedRoots = [
 ];
 const sortedRoots = sortSessionTreeRoots(unsortedRoots);
 assert.deepStrictEqual(sortedRoots.map((r) => r.id), ["r_running_kids", "r_idle_kids", "r_empty_app"]);
+const sortedWithActive = sortSessionTreeRoots(unsortedRoots, "c2");
+assert.deepStrictEqual(sortedWithActive.map((r) => r.id), ["r_idle_kids", "r_running_kids", "r_empty_app"]);
 
 const activeOnlyRes = filterTreeByQueryAndActivity(sortedRoots, { activeOnly: true });
 assert.deepStrictEqual(activeOnlyRes.map((r) => r.id), ["r_running_kids"]);

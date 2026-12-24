@@ -1146,6 +1146,15 @@ const html = `<!DOCTYPE html>
       background: var(--bg-secondary);
       color: var(--fg-secondary);
     }
+    .current-tag {
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--accent);
+      flex-shrink: 0;
+    }
     .badge {
       font-size: 11px;
       padding: 1px 6px;
