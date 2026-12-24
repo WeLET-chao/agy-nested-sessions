@@ -16,6 +16,43 @@ MAX_CONCURRENT_CHILDREN = 8
 MAX_OWN_INITIATIVE_PER_TURN = 3
 MAX_AUTO_WAKES = 5
 PROPOSAL_TTL_SECONDS = 7 * 24 * 3600
+DEFAULT_WORKER_IDLE_TTL_SECONDS = 1800.0
+
+
+def resolve_worker_idle_ttl_seconds(
+    explicit: float | None = None,
+    state_dir: str | None = None,
+) -> float:
+    """Resolve idle worker hibernation TTL in seconds (0 disables): explicit > env > config.json > default (1800s)."""
+    if explicit is not None:
+        val = float(explicit)
+        if val < 0:
+            raise ValueError("worker_idle_ttl_seconds must be >= 0")
+        return val
+
+    env_raw = os.environ.get("AGY_WORKER_IDLE_TTL_SECONDS", "").strip()
+    if env_raw:
+        try:
+            val = float(env_raw)
+            if val >= 0:
+                return val
+        except ValueError:
+            pass
+
+    if state_dir:
+        cfg_path = os.path.join(os.path.abspath(os.path.expanduser(state_dir)), "config.json")
+        if os.path.exists(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                if isinstance(cfg, dict) and cfg.get("worker_idle_ttl_seconds") is not None:
+                    val = float(cfg["worker_idle_ttl_seconds"])
+                    if val >= 0:
+                        return val
+            except Exception:
+                pass
+
+    return DEFAULT_WORKER_IDLE_TTL_SECONDS
 
 
 def resolve_max_concurrent_children(

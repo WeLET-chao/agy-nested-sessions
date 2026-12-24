@@ -15,7 +15,12 @@ from typing import Any
 
 from .host import SessionHost
 from .native_conversations import create_native_conversation
-from .registry import Registry, new_session_id, resolve_max_concurrent_children
+from .registry import (
+    Registry,
+    new_session_id,
+    resolve_max_concurrent_children,
+    resolve_worker_idle_ttl_seconds,
+)
 from .worktree import create_worktree, is_git_repo
 
 DEFAULT_STATE_DIR = os.path.expanduser("~/.agy-sessions")
@@ -54,12 +59,14 @@ def cmd_host(args: argparse.Namespace) -> int:
     db_path = args.db or os.path.join(state_dir, "registry.db")
     wt_root = os.path.join(state_dir, "worktrees")
     max_children = resolve_max_concurrent_children(args.max_concurrent_children, state_dir=state_dir)
+    idle_ttl = resolve_worker_idle_ttl_seconds(args.worker_idle_ttl, state_dir=state_dir)
     host = SessionHost(
         db_path=db_path,
         worktree_root=wt_root,
         app_data_dir=args.app_data_dir,
         dangerously_skip_permissions=args.dangerously_skip_permissions,
         max_concurrent_children=max_children,
+        worker_idle_ttl_seconds=idle_ttl,
     )
     port = host.start_http_server(port=args.port)
     info_path = _host_info_path(state_dir)
@@ -71,12 +78,14 @@ def cmd_host(args: argparse.Namespace) -> int:
                 "token": host.token,
                 "db": db_path,
                 "max_concurrent_children": max_children,
+                "worker_idle_ttl_seconds": idle_ttl,
             },
             f,
             indent=2,
         )
     print(
-        f"SessionHost listening on 127.0.0.1:{port} (db={db_path}, max_concurrent_children={max_children})",
+        f"SessionHost listening on 127.0.0.1:{port} (db={db_path}, "
+        f"max_concurrent_children={max_children}, worker_idle_ttl_seconds={idle_ttl})",
         flush=True,
     )
 
@@ -448,6 +457,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Max concurrent running/starting children per parent (default: env AGY_MAX_CONCURRENT_CHILDREN, config.json, or 8)",
+    )
+    ph.add_argument(
+        "--worker-idle-ttl",
+        type=float,
+        default=None,
+        help="Seconds before an idle ACP worker hibernates to free memory; 0 disables (default: env AGY_WORKER_IDLE_TTL_SECONDS, config.json, or 1800)",
     )
     ph.set_defaults(func=cmd_host)
 

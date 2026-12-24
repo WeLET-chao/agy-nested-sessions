@@ -1339,6 +1339,59 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
         self.assertEqual(content["_meta"]["com.google.antigravity/ui"]["scrollable"], False)
         self.assertIn("inline-card", content["text"])
 
+    def test_worker_idle_hibernation_and_resume_on_next_message(self) -> None:
+        from agy_sessions import cli
+        from agy_sessions.registry import DEFAULT_WORKER_IDLE_TTL_SECONDS, resolve_worker_idle_ttl_seconds
+
+        self.assertEqual(DEFAULT_WORKER_IDLE_TTL_SECONDS, 1800.0)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGY_WORKER_IDLE_TTL_SECONDS", None)
+            self.assertEqual(resolve_worker_idle_ttl_seconds(None, self.state_dir), 1800.0)
+            with open(os.path.join(self.state_dir, "config.json"), "w", encoding="utf-8") as f:
+                json.dump({"worker_idle_ttl_seconds": 600}, f)
+            self.assertEqual(resolve_worker_idle_ttl_seconds(None, self.state_dir), 600.0)
+            with mock.patch.dict(os.environ, {"AGY_WORKER_IDLE_TTL_SECONDS": "0"}):
+                self.assertEqual(resolve_worker_idle_ttl_seconds(None, self.state_dir), 0.0)
+                self.assertEqual(resolve_worker_idle_ttl_seconds(90, self.state_dir), 90.0)
+
+        with self.assertRaises(ValueError):
+            resolve_worker_idle_ttl_seconds(-1, self.state_dir)
+
+        parsed = cli.build_parser().parse_args(["host", "--worker-idle-ttl", "300"])
+        self.assertEqual(parsed.worker_idle_ttl, 300.0)
+
+        created_runtimes: list[FakeRuntime] = []
+
+        def rt_factory(sess: dict[str, Any]) -> FakeRuntime:
+            rt = FakeRuntime(sess["id"])
+            created_runtimes.append(rt)
+            return rt
+
+        host = SessionHost(
+            db_path=os.path.join(self.state_dir, "hibernate.db"),
+            worktree_root=os.path.join(self.state_dir, "wt"),
+            runtime_factory=rt_factory,
+            expose_mcp=False,
+            worker_idle_ttl_seconds=0.15,
+        )
+        try:
+            root = host.create_root_session(title="Hibernate Test", cwd=self.repo_dir, prompt="first turn")
+            sid = root["id"]
+            wait_until(lambda: host.registry.get_session(sid)["state"] == "idle", timeout=5.0)
+            self.assertEqual(len(created_runtimes), 1)
+            first_acp_sid = host.registry.get_session(sid)["acp_session_id"]
+
+            # Wait for idle TTL hibernation to close the runtime
+            wait_until(lambda: created_runtimes[0].closed, timeout=5.0)
+
+            # Follow-up message must respawn a new runtime using session/resume
+            host.send_user_message(sid, "second turn")
+            wait_until(lambda: len(created_runtimes) == 2 and len(created_runtimes[1].prompts) == 1, timeout=5.0)
+            wait_until(lambda: host.registry.get_session(sid)["state"] == "idle", timeout=5.0)
+            self.assertEqual(created_runtimes[1].resumed_from, first_acp_sid)
+        finally:
+            host.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

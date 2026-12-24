@@ -27,6 +27,7 @@ from .prompts import (
     truncate_report,
 )
 from .registry import (
+    DEFAULT_WORKER_IDLE_TTL_SECONDS,
     MAX_AUTO_WAKES,
     MAX_CONCURRENT_CHILDREN,
     MAX_OWN_INITIATIVE_PER_TURN,
@@ -57,6 +58,8 @@ class _SessionWorker:
         self.host = host
         self.wake_event = threading.Event()
         self.stop_event = threading.Event()
+        self._runtime_lock = threading.Lock()
+        self._in_turn = False
         self.runtime: Any = None
         self.thread = threading.Thread(target=self._run, name=f"worker-{session_id}", daemon=True)
 
@@ -66,12 +69,28 @@ class _SessionWorker:
     def notify(self) -> None:
         self.wake_event.set()
 
+    def hibernate_runtime(self, *, reason: str = "idle") -> bool:
+        with self._runtime_lock:
+            if self._in_turn or self.runtime is None:
+                return False
+            rt = self.runtime
+            self.runtime = None
+        try:
+            rt.close()
+        except Exception:
+            pass
+        _host_log(f"worker hibernated runtime session={self.session_id} reason={reason}")
+        return True
+
     def stop(self) -> None:
         self.stop_event.set()
         self.wake_event.set()
-        if self.runtime is not None:
+        with self._runtime_lock:
+            rt = self.runtime
+            self.runtime = None
+        if rt is not None:
             try:
-                self.runtime.close()
+                rt.close()
             except Exception:
                 pass
         if self.thread.is_alive() and threading.current_thread() is not self.thread:
@@ -128,13 +147,25 @@ class _SessionWorker:
             self.host.registry.update_session(self.session_id, state="failed", last_report=f"launch failed: {exc}")
             return
 
+        last_active_mono = time.monotonic()
         while not self.stop_event.is_set():
             msg = self.host.registry.pop_next_message(self.session_id)
             if msg is None:
-                self.wake_event.wait(timeout=0.5)
+                ttl = float(getattr(self.host, "worker_idle_ttl_seconds", 0.0) or 0.0)
+                if ttl > 0 and self.runtime is not None and (time.monotonic() - last_active_mono) >= ttl:
+                    self.hibernate_runtime(reason=f"idle>{int(ttl)}s")
+                wait_s = 0.5 if ttl <= 0 or ttl >= 2.0 else max(0.05, min(0.5, ttl / 3.0))
+                self.wake_event.wait(timeout=wait_s)
                 self.wake_event.clear()
                 continue
-            self._execute_turn(msg)
+            with self._runtime_lock:
+                self._in_turn = True
+            try:
+                self._execute_turn(msg)
+            finally:
+                with self._runtime_lock:
+                    self._in_turn = False
+                last_active_mono = time.monotonic()
 
     def _execute_turn(self, msg: dict[str, Any]) -> None:
         if self.runtime is None or (hasattr(self.runtime, "is_alive") and not self.runtime.is_alive()):
@@ -328,6 +359,7 @@ class SessionHost:
         dangerously_skip_permissions: bool = False,
         interactive_permissions: bool = True,
         permission_timeout: float = 300.0,
+        worker_idle_ttl_seconds: float = DEFAULT_WORKER_IDLE_TTL_SECONDS,
         acp_list_fn: Callable[[], list[dict[str, Any]]] | None = None,
     ) -> None:
         self.registry = Registry(db_path=db_path)
@@ -341,6 +373,7 @@ class SessionHost:
         self.dangerously_skip_permissions = dangerously_skip_permissions
         self.interactive_permissions = interactive_permissions
         self.permission_timeout = permission_timeout
+        self.worker_idle_ttl_seconds = max(0.0, float(worker_idle_ttl_seconds))
         self.acp_list_fn = acp_list_fn or (lambda: list_acp_sessions(app_data_dir=self.app_data_dir))
 
         if runtime_factory is not None:
@@ -1297,7 +1330,12 @@ class SessionHost:
         if archived:
             if target["state"] == "running":
                 self.cancel_session(target["id"])
-            return self.registry.update_session(target["id"], state="archived")
+            updated = self.registry.update_session(target["id"], state="archived")
+            with self._workers_lock:
+                worker = self._workers.get(target["id"])
+            if worker is not None:
+                worker.hibernate_runtime(reason="archived")
+            return updated
         if target["state"] == "archived":
             return self.registry.update_session(target["id"], state="idle")
         return target
