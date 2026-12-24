@@ -1461,14 +1461,15 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
             after_ids = {s["id"] for s in host.registry.list_sessions()}
             self.assertEqual(before_ids, after_ids)
 
-            # Cached last conversation_id propagates to open_sessions_panel({}) and app_get_snapshot
-            srv._handle_tool_call("open_sessions_panel", {"conversation_id": "conv-active-123"})
+            # Explicit conversation_id on one window must NOT leak to another window's open_sessions_panel({}) or app_get_snapshot
+            explicit_panel = srv._handle_tool_call("open_sessions_panel", {"conversation_id": "conv-active-123"})
+            self.assertEqual(explicit_panel["structuredContent"].get("active_conversation_id"), "conv-active-123")
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("ANTIGRAVITY_CONVERSATION_ID", None)
                 panel_empty = srv._handle_tool_call("open_sessions_panel", {})
                 snap_res = srv._handle_tool_call("app_get_snapshot", {})
-            self.assertEqual(panel_empty["structuredContent"].get("active_conversation_id"), "conv-active-123")
-            self.assertEqual(snap_res["structuredContent"].get("active_conversation_id"), "conv-active-123")
+            self.assertIsNone(panel_empty["structuredContent"].get("active_conversation_id"))
+            self.assertIsNone(snap_res["structuredContent"].get("active_conversation_id"))
         finally:
             host.shutdown()
 

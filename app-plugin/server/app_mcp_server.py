@@ -936,7 +936,6 @@ class AppMcpServer:
         self.state_dir = os.path.abspath(os.path.expanduser(state_dir))
         self.repo_path = os.path.abspath(os.path.expanduser(repo_path))
         self.app_html_path = os.path.abspath(os.path.expanduser(app_html_path))
-        self._last_conversation_id: str = ""
         if self.repo_path not in sys.path:
             sys.path.insert(0, self.repo_path)
         self.tools = build_tools()
@@ -1016,12 +1015,9 @@ class AppMcpServer:
             snap = try_get_aggregated_snapshot(self.state_dir)
             if args.get("session_id"):
                 snap["focus_session_id"] = str(args["session_id"])
-            explicit_cid = str(
+            active_cid = str(
                 args.get("conversation_id") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or ""
             ).strip()
-            if explicit_cid:
-                self._last_conversation_id = explicit_cid
-            active_cid = explicit_cid or self._last_conversation_id
             if active_cid:
                 snap["active_conversation_id"] = active_cid
             summary = (
@@ -1034,9 +1030,6 @@ class AppMcpServer:
 
         if name == "app_get_snapshot":
             snap = try_get_aggregated_snapshot(self.state_dir)
-            active_cid = str(os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or self._last_conversation_id or "").strip()
-            if active_cid:
-                snap["active_conversation_id"] = active_cid
             return self._ok_result("snapshot", snap)
 
         if name == "app_start_host":
@@ -1417,8 +1410,6 @@ class AppMcpServer:
             req_cid = str(
                 forward_args.get("conversation_id") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or ""
             ).strip()
-            if req_cid:
-                self._last_conversation_id = req_cid
             needs_root = name in ("start_session", "send_message", "wrap_up") or (
                 name == "get_session" and str(forward_args.get("id") or "self").strip() == "self"
             )
