@@ -504,6 +504,13 @@ def build_tools() -> list[dict[str, Any]]:
                     "base_branch": {"type": "string"},
                     "branch_name": {"type": "string"},
                     "model": {"type": "string"},
+                    "turn_idle_timeout_seconds": {
+                        "type": "number",
+                        "description": (
+                            "Optional per-session ACP stdout inactivity timeout in seconds (default 600, max 86400). "
+                            "Increase (e.g. 1800 or 3600) for long-running simulations or silent batch jobs."
+                        ),
+                    },
                     "proposal_id": {"type": "string"},
                     "caller_id": {
                         "type": "string",

@@ -1472,6 +1472,100 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
         finally:
             host.shutdown()
 
+    def test_start_session_per_session_turn_idle_timeout(self) -> None:
+        observed_idle_timeouts: list[float | None] = []
+
+        class TimeoutSpyRuntime(FakeRuntime):
+            accepts_idle_timeout = True
+
+            def send_prompt(self, text: str, timeout: float = 180.0, *, idle_timeout: float | None = None) -> dict[str, Any]:
+                observed_idle_timeouts.append(idle_timeout)
+                return super().send_prompt(text, timeout=timeout)
+
+        # Verify schema migration on a legacy DB missing turn_idle_timeout_seconds
+        legacy_db = os.path.join(self.state_dir, "legacy_timeout.db")
+        conn = sqlite3.connect(legacy_db)
+        conn.execute(
+            """
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                acp_session_id TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                title TEXT NOT NULL,
+                parent_id TEXT,
+                depth INTEGER NOT NULL DEFAULT 0,
+                state TEXT NOT NULL,
+                cwd TEXT NOT NULL,
+                worktree_json TEXT,
+                context_mode TEXT NOT NULL DEFAULT 'fresh',
+                initiation TEXT NOT NULL DEFAULT 'user_asked',
+                model TEXT,
+                pending_prompt TEXT NOT NULL DEFAULT '',
+                last_report TEXT,
+                forked_by_user INTEGER NOT NULL DEFAULT 0,
+                auto_wake_count INTEGER NOT NULL DEFAULT 0,
+                current_turn_id INTEGER NOT NULL DEFAULT 0,
+                proposal_turn_id INTEGER NOT NULL DEFAULT 0,
+                proposal_expires_at REAL,
+                user_choice TEXT,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        host = SessionHost(
+            db_path=legacy_db,
+            worktree_root=os.path.join(self.state_dir, "wt"),
+            runtime_factory=lambda sess: TimeoutSpyRuntime(sess["id"]),
+            expose_mcp=False,
+        )
+        try:
+            root = host.create_root_session(title="Sim Coord", cwd=self.repo_dir, prompt="ready")
+            wait_until(lambda: host.registry.get_session(root["id"])["state"] == "idle", timeout=5.0)
+            child = host.call_tool(
+                root["id"],
+                "start_session",
+                {
+                    "title": "Long Spectre Sim",
+                    "initiation": "user_asked",
+                    "isolation": "shared",
+                    "prompt": "run sim",
+                    "turn_idle_timeout_seconds": 2400,
+                },
+            )
+            cid = child["session_id"]
+            wait_until(lambda: host.registry.get_session(cid)["state"] == "idle", timeout=5.0)
+            sess_row = host.registry.get_session(cid)
+            assert sess_row is not None
+            self.assertEqual(sess_row["turn_idle_timeout_seconds"], 2400.0)
+            self.assertIn(2400.0, observed_idle_timeouts)
+
+            with self.assertRaises(RegistryError):
+                host.call_tool(
+                    root["id"],
+                    "start_session",
+                    {
+                        "title": "Bad Timeout",
+                        "initiation": "user_asked",
+                        "isolation": "shared",
+                        "prompt": "x",
+                        "turn_idle_timeout_seconds": 0,
+                    },
+                )
+
+            mod = self._load_module("app_mcp_server_to_test", os.path.join("app-plugin", "server", "app_mcp_server.py"))
+            app_html = os.path.join(PKG_ROOT, "app-plugin", "ui", "dist", "app.html")
+            srv = mod.AppMcpServer(state_dir=self.state_dir, repo_path=PKG_ROOT, app_html_path=app_html)
+            tools_resp = srv.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+            assert tools_resp is not None
+            start_tool = [t for t in tools_resp["result"]["tools"] if t["name"] == "start_session"][0]
+            self.assertIn("turn_idle_timeout_seconds", start_tool["inputSchema"]["properties"])
+        finally:
+            host.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

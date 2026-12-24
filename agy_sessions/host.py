@@ -261,9 +261,22 @@ class _SessionWorker:
                 if preview:
                     self.host.registry.update_session(self.session_id, last_report=preview)
 
+        sess_meta = self.host.registry.get_session(self.session_id) or {}
+        raw_idle_t = sess_meta.get("turn_idle_timeout_seconds")
+        sess_idle_timeout = float(raw_idle_t) if raw_idle_t is not None and float(raw_idle_t) > 0 else None
+
         try:
             if isinstance(self.runtime, AcpSessionRuntime):
-                res = self.runtime.send_prompt(prompt_text, on_update=on_update)
+                default_max = float(os.environ.get("AGY_TURN_MAX_TIMEOUT", "7200"))
+                max_t = max(default_max, sess_idle_timeout) if sess_idle_timeout is not None else None
+                res = self.runtime.send_prompt(
+                    prompt_text,
+                    timeout=max_t,
+                    idle_timeout=sess_idle_timeout,
+                    on_update=on_update,
+                )
+            elif getattr(self.runtime, "accepts_idle_timeout", False):
+                res = self.runtime.send_prompt(prompt_text, idle_timeout=sess_idle_timeout)
             else:
                 res = self.runtime.send_prompt(prompt_text)
             stop_reason = res.get("stop_reason", "end_turn")
@@ -864,6 +877,8 @@ class SessionHost:
 
         # Register offer wait event BEFORE inserting proposed row so fast resolvers cannot miss it
         offer_ev: threading.Event | None = None
+        raw_turn_idle = args.get("turn_idle_timeout_seconds")
+        turn_idle_timeout_seconds = float(raw_turn_idle) if raw_turn_idle is not None else None
         sess = self.registry.create_session(
             title=title,
             cwd=target_cwd,
@@ -876,6 +891,7 @@ class SessionHost:
             initial_state=initial_state,
             max_concurrent_children=self.max_concurrent_children,
             max_own_initiative_per_turn=self.max_own_initiative_per_turn,
+            turn_idle_timeout_seconds=turn_idle_timeout_seconds,
         )
         if initiation == "offer":
             offer_ev = threading.Event()

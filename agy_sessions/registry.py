@@ -221,6 +221,9 @@ class Registry:
                     ON events(session_id, id);
                 """
             )
+            cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "turn_idle_timeout_seconds" not in cols:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN turn_idle_timeout_seconds REAL")
             self._conn.commit()
 
     def close(self) -> None:
@@ -251,6 +254,7 @@ class Registry:
         initial_state: str = "starting",
         max_concurrent_children: int = MAX_CONCURRENT_CHILDREN,
         max_own_initiative_per_turn: int = MAX_OWN_INITIATIVE_PER_TURN,
+        turn_idle_timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         if initial_state not in VALID_STATES:
             raise RegistryError(f"Invalid initial_state: {initial_state}")
@@ -258,6 +262,10 @@ class Registry:
             raise RegistryError(f"Invalid context_mode: {context_mode}")
         if initiation not in ("offer", "user_asked", "own_initiative"):
             raise RegistryError(f"Invalid initiation: {initiation}")
+        if turn_idle_timeout_seconds is not None:
+            turn_idle_timeout_seconds = float(turn_idle_timeout_seconds)
+            if turn_idle_timeout_seconds <= 0 or turn_idle_timeout_seconds > 86400:
+                raise RegistryError("turn_idle_timeout_seconds must be between 1 and 86400")
         if len(title) > 60:
             title = title[:60]
 
@@ -309,8 +317,8 @@ class Registry:
                     id, acp_session_id, name, title, parent_id, depth, state, cwd, worktree_json,
                     context_mode, initiation, model, pending_prompt, last_report, forked_by_user,
                     auto_wake_count, current_turn_id, proposal_turn_id, proposal_expires_at,
-                    user_choice, created_at, updated_at
-                ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 0, ?, ?, NULL, ?, ?)
+                    user_choice, turn_idle_timeout_seconds, created_at, updated_at
+                ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 0, ?, ?, NULL, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -328,6 +336,7 @@ class Registry:
                     1 if forked_by_user else 0,
                     proposal_turn_id,
                     expires_at,
+                    turn_idle_timeout_seconds,
                     ts,
                     ts,
                 ),
