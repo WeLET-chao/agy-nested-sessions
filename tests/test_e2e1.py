@@ -30,8 +30,15 @@ class FakeRuntime:
         self.cancelled = False
         self.closed = False
 
-    def start(self, *, cwd: str, mcp_servers: list[dict[str, Any]] | None = None, model: str | None = None) -> str:
-        return f"acp-{self.session_id}"
+    def start(
+        self,
+        *,
+        cwd: str,
+        mcp_servers: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+        resume_session_id: str | None = None,
+    ) -> str:
+        return resume_session_id or f"acp-{self.session_id}"
 
     def send_prompt(self, text: str, timeout: float = 180.0) -> dict[str, Any]:
         self.prompts.append(text)

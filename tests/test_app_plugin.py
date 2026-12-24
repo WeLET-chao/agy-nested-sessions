@@ -1563,6 +1563,21 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
             assert tools_resp is not None
             start_tool = [t for t in tools_resp["result"]["tools"] if t["name"] == "start_session"][0]
             self.assertIn("turn_idle_timeout_seconds", start_tool["inputSchema"]["properties"])
+
+            # Managed ACP child calling wrap_up via global app_mcp_server resolves to itself, not an external ghost root
+            port = host.start_http_server()
+            with open(os.path.join(self.state_dir, "host.json"), "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "port": port, "token": host.token, "db": legacy_db}, f)
+            child_acp_sid = sess_row["acp_session_id"]
+            before_ids = {s["id"] for s in host.registry.list_sessions()}
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_CONVERSATION_ID": child_acp_sid}):
+                wrap_res = srv._handle_tool_call("wrap_up", {"recap": "sim done via global plugin"})
+            self.assertFalse(wrap_res["isError"])
+            after_ids = {s["id"] for s in host.registry.list_sessions()}
+            self.assertEqual(before_ids, after_ids)
+            rep = host.registry.get_turn_report(cid, host.registry.get_session(cid)["current_turn_id"])
+            self.assertIsNotNone(rep)
+            self.assertEqual(rep["recap"], "sim done via global plugin")
         finally:
             host.shutdown()
 

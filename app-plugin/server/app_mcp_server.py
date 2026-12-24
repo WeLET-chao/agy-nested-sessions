@@ -963,7 +963,11 @@ class AppMcpServer:
             marker = f"external:{conv_id}"
             try:
                 snap = post_host(host_info, "/user/snapshot", {}, timeout=3.0)
-                for s in snap.get("sessions") or []:
+                sessions = snap.get("sessions") or []
+                for s in sessions:
+                    if s.get("acp_session_id") == conv_id and s.get("state") not in ("dismissed", "archived"):
+                        return str(s["id"])
+                for s in sessions:
                     if s.get("acp_session_id") == marker and s.get("state") not in ("dismissed", "archived"):
                         return str(s["id"])
             except Exception:
