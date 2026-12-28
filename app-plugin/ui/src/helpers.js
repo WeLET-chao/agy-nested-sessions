@@ -785,3 +785,18 @@ export function filterTreeByQueryAndActivity(tree, { query = "", activeOnly = fa
   }
   return out;
 }
+
+export function getMoveTargetRoots(session, allSessions) {
+  if (!session || !session.parent_id) return [];
+  const hostId = session.host_id || "local";
+  return (Array.isArray(allSessions) ? allSessions : []).filter(
+    (s) =>
+      s &&
+      !s.parent_id &&
+      (s.host_id || "local") === hostId &&
+      s.id !== session.id &&
+      s.id !== session.parent_id &&
+      s.state !== "archived" &&
+      s.state !== "dismissed"
+  );
+}

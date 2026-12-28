@@ -29,6 +29,7 @@ import {
   formatShortPath,
   getArchiveTargets,
   getCollapsibleRootKeys,
+  getMoveTargetRoots,
   getSurfaceCapabilities,
   groupModels,
   groupNotificationsByParent,
@@ -191,6 +192,8 @@ assert(html.includes('id="toggle-right-pane-btn"'), "Missing toggle-right-pane-b
 assert(html.includes('id="session-search-input"'), "Missing session-search-input");
 assert(html.includes('id="filter-active-btn"'), "Missing filter-active-btn");
 assert(html.includes("@container left-pane"), "Missing left-pane container query");
+assert(html.includes('id="move-parent-select"'), "Missing move-parent-select");
+assert(html.includes("is-drop-target"), "Missing drag-and-drop drop target style");
 
 const cardHtmlPath = path.join(__dirname, "dist", "card.html");
 assert(fs.existsSync(cardHtmlPath), "dist/card.html not found");
@@ -463,5 +466,16 @@ const qRes = filterTreeByQueryAndActivity(
 );
 assert.strictEqual(qRes.length, 1);
 assert.strictEqual(qRes[0].children.length, 1);
+
+// 15. Reparent target roots helper
+const mvSessions = [
+  { id: "r1", parent_id: null, host_id: "local", state: "idle" },
+  { id: "r2", parent_id: null, host_id: "local", state: "idle" },
+  { id: "r_arch", parent_id: null, host_id: "local", state: "archived" },
+  { id: "r_rem", parent_id: null, host_id: "gpu-1", state: "idle" },
+  { id: "c1", parent_id: "r1", host_id: "local", state: "running" },
+];
+assert.deepStrictEqual(getMoveTargetRoots(mvSessions[4], mvSessions).map((s) => s.id), ["r2"]);
+assert.deepStrictEqual(getMoveTargetRoots(mvSessions[0], mvSessions), []);
 
 console.log("MCP_APP_UI_TESTS_PASSED");

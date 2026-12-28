@@ -1579,6 +1579,27 @@ class MultiHostAndWslBridgeTests(unittest.TestCase):
             rep = host.registry.get_turn_report(cid, host.registry.get_session(cid)["current_turn_id"])
             self.assertIsNotNone(rep)
             self.assertEqual(rep["recap"], "sim done via global plugin")
+
+            # Reparent child under a second root, migrating pending notifications
+            root2 = host.create_root_session(title="Target Root", cwd=self.repo_dir, prompt="ready2")
+            wait_until(lambda: host.registry.get_session(root2["id"])["state"] == "idle", timeout=5.0)
+            host.registry.create_notification(parent_id=root["id"], child_id=cid, turn_id=1, report="pending move")
+            moved = srv._handle_tool_call(
+                "app_reparent_session",
+                {"session_id": cid, "new_parent_id": root2["id"], "host_id": "local"},
+            )
+            self.assertFalse(moved["isError"])
+            updated_child = host.registry.get_session(cid)
+            assert updated_child is not None
+            self.assertEqual(updated_child["parent_id"], root2["id"])
+            self.assertEqual(host.registry.list_pending_notifications(root["id"]), [])
+            moved_notifs = host.registry.list_pending_notifications(root2["id"])
+            self.assertEqual(len(moved_notifs), 1)
+            self.assertEqual(moved_notifs[0]["child_id"], cid)
+
+            # Cannot move under a non-root child
+            with self.assertRaises(RegistryError):
+                host.reparent_session(cid, cid)
         finally:
             host.shutdown()
 

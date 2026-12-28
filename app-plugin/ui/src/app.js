@@ -32,6 +32,7 @@ import {
   formatShortPath,
   getArchiveTargets,
   getCollapsibleRootKeys,
+  getMoveTargetRoots,
   getSurfaceCapabilities,
   groupModels,
   groupNotificationsByParent,
@@ -133,6 +134,7 @@ const state = {
   activeConversationId: "",
   confirmRelayParentId: null,
   confirmArchiveKey: null,
+  draggingSession: null,
   collapsedRootKeys: loadCollapsedRootKeys(),
   pinnedRefSessionId: null,
   lastTranscriptKey: "",
@@ -990,6 +992,53 @@ function makeSessionRow(s, isChild, opts = {}) {
     }
   });
 
+  if (isChild && isHostOnline(rowHost) && s.state !== "archived") {
+    btn.draggable = true;
+    btn.addEventListener("dragstart", (e) => {
+      state.draggingSession = { id: s.id, hostId: rowHost, parentId: s.parent_id };
+      btn.classList.add("is-dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", s.id);
+      }
+    });
+    btn.addEventListener("dragend", () => {
+      state.draggingSession = null;
+      btn.classList.remove("is-dragging");
+      document.querySelectorAll(".session-row.is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
+    });
+  } else if (!isChild && isHostOnline(rowHost) && s.state !== "archived") {
+    const canAcceptDrop = () => {
+      const d = state.draggingSession;
+      return Boolean(d && d.hostId === rowHost && d.id !== s.id && d.parentId !== s.id);
+    };
+    btn.addEventListener("dragover", (e) => {
+      if (!canAcceptDrop()) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      btn.classList.add("is-drop-target");
+    });
+    btn.addEventListener("dragleave", () => {
+      btn.classList.remove("is-drop-target");
+    });
+    btn.addEventListener("drop", (e) => {
+      btn.classList.remove("is-drop-target");
+      if (!canAcceptDrop()) return;
+      e.preventDefault();
+      const dragged = state.draggingSession;
+      state.draggingSession = null;
+      if (!dragged) return;
+      void enqueueAction(async () => {
+        const snap = await callAppTool("app_reparent_session", {
+          session_id: dragged.id,
+          new_parent_id: s.id,
+          host_id: rowHost,
+        });
+        if (snap) applySnapshot(snap);
+      });
+    });
+  }
+
   const top = document.createElement("div");
   top.className = "row-top";
   const titleWrap = document.createElement("span");
@@ -1712,6 +1761,29 @@ function render() {
     relayBtn.title = `回传到父会话 ${resolveDisplayTitle(parentSess)}（当前窗口打开目标对话时点按）`;
   }
   document.getElementById("archive-btn").textContent = selected.state === "archived" ? "恢复" : "归档";
+  const moveSel = document.getElementById("move-parent-select");
+  if (moveSel) {
+    const moveTargets =
+      selected.parent_id && isHostOnline(selHostId) && selected.state !== "archived"
+        ? getMoveTargetRoots(selected, state.sessions)
+        : [];
+    moveSel.hidden = moveTargets.length === 0;
+    if (!moveSel.hidden) {
+      moveSel.textContent = "";
+      const ph = document.createElement("option");
+      ph.value = "";
+      ph.textContent = "移至…";
+      moveSel.appendChild(ph);
+      for (const r of moveTargets) {
+        const opt = document.createElement("option");
+        opt.value = r.id;
+        opt.textContent = resolveDisplayTitle(r);
+        moveSel.appendChild(opt);
+      }
+      moveSel.value = "";
+      moveSel.disabled = actionQueue.isBusy();
+    }
+  }
 
   const wtBranch = selected.worktree && selected.worktree.branch ? ` · ${selected.worktree.branch}` : "";
   const hostPrefix = selected.is_remote ? `${selected.host_label || selHostId} · ` : "";
@@ -2299,6 +2371,24 @@ document.getElementById("wt-status-btn").addEventListener("click", () => {
     }
   });
 });
+
+const moveParentSelect = document.getElementById("move-parent-select");
+if (moveParentSelect) {
+  moveParentSelect.addEventListener("change", (e) => {
+    const newParentId = String(e.target.value || "").trim();
+    e.target.value = "";
+    const selected = getSelectedSession();
+    if (!newParentId || !selected) return;
+    void enqueueAction(async () => {
+      const snap = await callAppTool("app_reparent_session", {
+        session_id: selected.id,
+        new_parent_id: newParentId,
+        host_id: selected.host_id || "local",
+      });
+      if (snap) applySnapshot(snap);
+    });
+  });
+}
 
 document.getElementById("archive-btn").addEventListener("click", () => {
   const selected = getSelectedSession();

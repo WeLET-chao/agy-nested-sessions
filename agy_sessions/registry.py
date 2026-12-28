@@ -467,6 +467,42 @@ class Registry:
             updates["last_report"] = last_report
         return self.update_session(session_id, **updates)
 
+    def reparent_session(self, session_id: str, new_parent_id: str) -> dict[str, Any]:
+        """Move a session under another root session (depth 0), migrating pending notifications."""
+        with self._lock:
+            child = self.get_session(session_id)
+            if child is None:
+                raise RegistryError(f"Session not found: {session_id}")
+            new_parent = self.get_session(new_parent_id)
+            if new_parent is None:
+                raise RegistryError(f"Target parent session not found: {new_parent_id}")
+            if child["id"] == new_parent["id"]:
+                raise RegistryError("Cannot move a session under itself")
+            if new_parent.get("parent_id") is not None or int(new_parent.get("depth") or 0) != 0:
+                raise RegistryError(f"Target parent {new_parent['id']} must be a root session (depth 0)")
+            if new_parent["state"] in ("archived", "dismissed"):
+                raise RegistryError(f"Cannot move under {new_parent['state']} parent {new_parent['id']}")
+            grandkids = self._conn.execute(
+                "SELECT COUNT(*) FROM sessions WHERE parent_id = ?",
+                (child["id"],),
+            ).fetchone()[0]
+            if grandkids > 0:
+                raise RegistryError(f"Cannot move root session {child['id']} that has {grandkids} child session(s)")
+            if child.get("parent_id") == new_parent["id"]:
+                return child
+
+            ts = now_ts()
+            self._conn.execute(
+                "UPDATE sessions SET parent_id = ?, depth = 1, updated_at = ? WHERE id = ?",
+                (new_parent["id"], ts, child["id"]),
+            )
+            self._conn.execute(
+                "UPDATE notifications SET parent_id = ? WHERE child_id = ? AND delivered_at IS NULL",
+                (new_parent["id"], child["id"]),
+            )
+            self._conn.commit()
+            return self.get_session(child["id"])  # type: ignore[return-value]
+
     # --- Messages ---
 
     def enqueue_message(self, *, from_id: str, to_id: str, body: str, kind: str) -> dict[str, Any]:

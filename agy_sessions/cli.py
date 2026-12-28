@@ -154,6 +154,16 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reparent(args: argparse.Namespace) -> int:
+    res = _post_host(
+        args.state_dir,
+        "/user/reparent",
+        {"session_id": args.session, "new_parent_id": args.new_parent},
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_permission(args: argparse.Namespace) -> int:
     res = _post_host(
         args.state_dir,
@@ -490,6 +500,11 @@ def build_parser() -> argparse.ArgumentParser:
     pc = sub.add_parser("cancel", help="Cancel the running turn of a session")
     pc.add_argument("session")
     pc.set_defaults(func=cmd_cancel)
+
+    prep = sub.add_parser("reparent", help="Move a session under another root session")
+    prep.add_argument("session")
+    prep.add_argument("new_parent")
+    prep.set_defaults(func=cmd_reparent)
 
     pperm = sub.add_parser("permission", help="Approve or reject a pending ACP tool permission")
     pperm.add_argument("request_id")

@@ -69,9 +69,9 @@ class _SessionWorker:
     def notify(self) -> None:
         self.wake_event.set()
 
-    def hibernate_runtime(self, *, reason: str = "idle") -> bool:
+    def hibernate_runtime(self, *, reason: str = "idle", force: bool = False) -> bool:
         with self._runtime_lock:
-            if self._in_turn or self.runtime is None:
+            if (self._in_turn and not force) or self.runtime is None:
                 return False
             rt = self.runtime
             self.runtime = None
@@ -534,6 +534,12 @@ class SessionHost:
                         res = parent_host.archive_session(
                             data["session_id"],
                             archived=bool(data.get("archived", True)),
+                        )
+                        self._send(200, {"ok": True, "result": res})
+                    elif self.path == "/user/reparent":
+                        res = parent_host.reparent_session(
+                            data["session_id"],
+                            data["new_parent_id"],
                         )
                         self._send(200, {"ok": True, "result": res})
                     elif self.path == "/user/worktree_status":
@@ -1382,11 +1388,26 @@ class SessionHost:
             with self._workers_lock:
                 worker = self._workers.get(target["id"])
             if worker is not None:
-                worker.hibernate_runtime(reason="archived")
+                worker.hibernate_runtime(reason="archived", force=True)
             return updated
         if target["state"] == "archived":
             return self.registry.update_session(target["id"], state="idle")
         return target
+
+    def reparent_session(self, session_ref: str, new_parent_ref: str) -> dict[str, Any]:
+        """Move a child session under another root session without interrupting its runtime."""
+        child = self.registry.resolve_session_ref(session_ref)
+        if child is None:
+            raise RegistryError(f"Session not found: {session_ref}")
+        new_parent = self.registry.resolve_session_ref(new_parent_ref)
+        if new_parent is None:
+            raise RegistryError(f"Target parent session not found: {new_parent_ref}")
+        old_parent_id = child.get("parent_id")
+        updated = self.registry.reparent_session(child["id"], new_parent["id"])
+        _host_log(
+            f"reparent session={updated['id']} old_parent={old_parent_id} new_parent={updated.get('parent_id')}"
+        )
+        return updated
 
     def get_session_worktree_status(self, session_ref: str) -> dict[str, Any]:
         """Return read-only git status and diff stats for a session's workspace/worktree."""

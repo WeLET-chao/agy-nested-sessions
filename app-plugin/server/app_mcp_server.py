@@ -903,6 +903,20 @@ def build_tools() -> list[dict[str, Any]]:
             "_meta": APP_ONLY_META,
         },
         {
+            "name": "app_reparent_session",
+            "description": "App UI tool: move a child session under another root session on the same host.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session_id": {"type": "string"},
+                    "new_parent_id": {"type": "string"},
+                    "host_id": {"type": "string"},
+                },
+                "required": ["session_id", "new_parent_id"],
+            },
+            "_meta": APP_ONLY_META,
+        },
+        {
             "name": "app_get_worktree_status",
             "description": "App UI tool: inspect read-only git status and diff stat for a session.",
             "inputSchema": {
@@ -1380,6 +1394,25 @@ class AppMcpServer:
                 timeout=15.0,
             )
             snap = try_get_aggregated_snapshot(self.state_dir)
+            return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
+
+        if name == "app_reparent_session":
+            host_id = str(args.get("host_id") or "local").strip() or "local"
+            res = _post_target_host(
+                self.state_dir,
+                self.repo_path,
+                host_id,
+                "/user/reparent",
+                {
+                    "session_id": str(args["session_id"]),
+                    "new_parent_id": str(args["new_parent_id"]),
+                },
+                auto_start_local=True,
+                timeout=15.0,
+            )
+            snap = try_get_aggregated_snapshot(self.state_dir)
+            snap["focus_session_id"] = str(res.get("id") or args["session_id"])
+            snap["focus_host_id"] = host_id
             return self._ok_result(json.dumps(res, ensure_ascii=False), snap)
 
         if name == "app_get_worktree_status":

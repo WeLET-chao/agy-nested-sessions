@@ -859,6 +859,30 @@ const html = `<!DOCTYPE html>
     .session-row.selected .row-title {
       font-weight: 500;
     }
+    .session-row.is-dragging {
+      opacity: 0.45;
+    }
+    .session-row.is-drop-target {
+      outline: 2px dashed var(--accent);
+      outline-offset: -2px;
+      background: color-mix(in srgb, var(--accent) 10%, transparent);
+    }
+    .move-select {
+      height: 28px;
+      max-inline-size: 132px;
+      padding: 0 6px;
+      font-size: 12px;
+      font-family: inherit;
+      color: var(--fg-secondary);
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+    }
+    .move-select:hover:not(:disabled) {
+      background: var(--bg-tertiary);
+      color: var(--fg-primary);
+    }
     .session-row.is-child::before {
       content: "";
       position: absolute;
@@ -1975,6 +1999,7 @@ const html = `<!DOCTYPE html>
               </button>
               <button type="button" id="pin-ref-btn" class="soft" title="将此子会话挂到左侧主对话框作为引用胶囊" hidden>引用</button>
               <button type="button" id="wt-status-btn" class="ghost" title="查看 worktree git 改动">改动</button>
+              <select id="move-parent-select" class="move-select" aria-label="移动到其他主会话" title="移动到其他主会话" hidden></select>
               <button type="button" id="archive-btn" class="ghost">归档</button>
               <button type="button" id="relay-selected-btn" class="soft" title="将当前子会话结果回传到主对话" hidden>回传</button>
               <button type="button" id="stop-btn" class="danger" hidden>停止</button>
