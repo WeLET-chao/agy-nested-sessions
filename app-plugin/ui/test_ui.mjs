@@ -444,8 +444,9 @@ assert.strictEqual(plainRep.text, "Completed phase 1 All tests passed");
 const actNowMs = 1_700_000_000_000;
 const staleAct = formatSessionActivity({ current_turn_id: 2, state: "running", updated_at: (actNowMs - 6 * 60_000) / 1000 }, actNowMs);
 assert.strictEqual(staleAct.stale, true);
-assert(staleAct.text.includes("第 2 轮"));
+assert.strictEqual(staleAct.text, "第 2 轮 · 6m");
 const freshAct = formatSessionActivity({ current_turn_id: 1, state: "running", updated_at: (actNowMs - 30_000) / 1000 }, actNowMs);
+assert.strictEqual(freshAct.text, "第 1 轮 · 刚刚");
 assert.strictEqual(freshAct.stale, false);
 
 const unsortedRoots = [

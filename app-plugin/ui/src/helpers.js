@@ -27,14 +27,24 @@ export function groupModels(models) {
 }
 
 export function formatLocalTime(rawTs, nowMs = Date.now()) {
-  if (!rawTs) return "";
-  let norm = String(rawTs).trim();
-  // Normalize SQLite UTC timestamps ("2026-12-01 15:27:08.279698864+00:00") for JS Date.parse
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(norm)) {
-    norm = norm.replace(" ", "T");
+  if (!rawTs && rawTs !== 0) return "";
+  let ms = NaN;
+  if (typeof rawTs === "number" && Number.isFinite(rawTs)) {
+    ms = rawTs > 1e12 ? rawTs : rawTs * 1000;
+  } else {
+    let norm = String(rawTs).trim();
+    if (/^\d+(?:\.\d+)?$/.test(norm)) {
+      const n = Number(norm);
+      ms = n > 1e12 ? n : n * 1000;
+    } else {
+      // Normalize SQLite UTC timestamps ("2026-12-01 15:27:08.279698864+00:00") for JS Date.parse
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(norm)) {
+        norm = norm.replace(" ", "T");
+      }
+      norm = norm.replace(/(\.\d{3})\d+/, "$1");
+      ms = Date.parse(norm);
+    }
   }
-  norm = norm.replace(/(\.\d{3})\d+/, "$1");
-  const ms = Date.parse(norm);
   if (Number.isNaN(ms)) return String(rawTs).slice(0, 16);
 
   const diff = Math.max(0, nowMs - ms);
