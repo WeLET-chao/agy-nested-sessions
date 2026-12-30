@@ -58,7 +58,7 @@ function loadPaneLayout() {
   } catch {
     // Ignore storage read errors
   }
-  return "both";
+  return "left-only";
 }
 
 function savePaneLayout(layout) {
