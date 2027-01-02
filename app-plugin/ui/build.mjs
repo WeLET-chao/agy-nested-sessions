@@ -15,7 +15,7 @@ const res = await build({
   platform: "browser",
   target: ["es2022"],
   write: false,
-  minify: false,
+  minify: true,
 });
 
 const bundledJs = res.outputFiles[0].text.replace(/<\/script>/gi, "<\\/script>");
@@ -2046,7 +2046,7 @@ const cardRes = await build({
   platform: "browser",
   target: ["es2022"],
   write: false,
-  minify: false,
+  minify: true,
 });
 
 const bundledCardJs = cardRes.outputFiles[0].text.replace(/<\/script>/gi, "<\\/script>");

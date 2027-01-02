@@ -144,7 +144,7 @@ assert(html.includes("ui/initialize"), "Missing MCP Apps initialize handshake");
 assert(html.includes("--color-background-primary"), "Missing Antigravity host style variable");
 assert(html.includes("field-sizing: content"), "Missing auto-fitting textarea CSS");
 assert(html.includes("[hidden] { display: none !important; }"), "Missing [hidden] display override");
-assert(html.includes("!event.isComposing && event.keyCode !== 229"), "Missing IME-safe Enter guard");
+assert(/!\w+\.isComposing\s*&&\s*\w+\.keyCode\s*!==\s*229/.test(html), "Missing IME-safe Enter guard");
 assert(html.includes('<label for="msg-input" class="sr-only">'), "Missing accessible label");
 assert(html.includes(".segmented"), "Missing segmented control style");
 assert(html.includes("source-row"), "Missing compact source-row style");
